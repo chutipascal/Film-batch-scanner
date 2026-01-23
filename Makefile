@@ -1,0 +1,48 @@
+#############################################################################
+# Makefile MULTI-ARCHIVO para Epson V600 Viewer
+#############################################################################
+
+# Ejecutable Final
+TARGET = visor_v600
+
+# Compilador y Flags
+CXX = g++
+PKGS = Qt5Widgets Qt5Gui Qt5Core opencv4
+CXXFLAGS = -fPIC -std=c++11 -Wall `pkg-config --cflags $(PKGS)`
+LDFLAGS = `pkg-config --libs $(PKGS)` -lsane
+
+# Archivos Fuente
+SOURCES = main.cpp scanner_app.cpp photo_editor.cpp sane_scanner.cpp
+
+# Headers que tienen Q_OBJECT (Necesitan MOC)
+HEADERS_MOC = scanner_app.h photo_editor.h
+
+# Objetos normales
+OBJECTS = $(SOURCES:.cpp=.o)
+
+# Archivos generados por MOC (moc_*.cpp)
+MOC_SOURCES = $(HEADERS_MOC:%.h=moc_%.cpp)
+MOC_OBJECTS = $(MOC_SOURCES:.cpp=.o)
+
+# --- REGLAS ---
+
+all: $(TARGET)
+
+# 1. Enlazar todo (Objetos normales + Objetos MOC)
+$(TARGET): $(OBJECTS) $(MOC_OBJECTS)
+	@echo "Enlazando $(TARGET)..."
+	$(CXX) -o $(TARGET) $(OBJECTS) $(MOC_OBJECTS) $(LDFLAGS)
+
+# 2. Compilar .cpp normales a .o
+%.o: %.cpp
+	@echo "Compilando $<..."
+	$(CXX) -c $(CXXFLAGS) $< -o $@
+
+# 3. Generar archivos moc_*.cpp a partir de headers .h
+moc_%.cpp: %.h
+	@echo "Generando MOC para $<..."
+	moc $< -o $@
+
+# Limpieza
+clean:
+	rm -f $(TARGET) $(OBJECTS) $(MOC_SOURCES) $(MOC_OBJECTS)
