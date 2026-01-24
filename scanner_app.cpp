@@ -13,21 +13,21 @@
 #include <QVBoxLayout>
 
 ScannerApp::ScannerApp() {
-  setWindowTitle("Visor de Negativos - Epson V600 (Pro)");
-  resize(1200, 900);
+  setWindowTitle("Visor de Negativos - Epson V600 (Ultimate Edition)");
+  resize(1200, 950);
 
   // 1. CARGAR CONFIGURACIÓN AL INICIO
   loadConfig();
 
   QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
-  QLabel *lblTitle = new QLabel("Escaneo de Tira de Negativos (Doble Tira)");
+  QLabel *lblTitle = new QLabel("Escaneo de Tira de Negativos (Producción)");
   lblTitle->setStyleSheet(
       "font-size: 18px; font-weight: bold; margin-bottom: 10px; color: #333;");
   lblTitle->setAlignment(Qt::AlignCenter);
   mainLayout->addWidget(lblTitle);
 
-  // --- BARRA SUPERIOR (CONFIGURACIÓN ESCANEO) ---
+  // --- CONTROLES DE ESCANEO ---
   QHBoxLayout *scanLayout = new QHBoxLayout();
 
   QLabel *lblDpi = new QLabel("DPI:");
@@ -53,28 +53,29 @@ ScannerApp::ScannerApp() {
 
   scanLayout->addSpacing(20);
 
-  btnScanStrip1 = new QPushButton("TIRA 1 (Izq)");
-  btnScanStrip1->setStyleSheet(
-      "background-color: #2196F3; color: white; font-weight: bold; padding: "
-      "10px; border-radius: 5px;");
-  btnScanStrip1->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  // Botones Individuales
+  btnScanStrip1 = new QPushButton("Tira 1");
   connect(btnScanStrip1, &QPushButton::clicked, [this]() { startScan(1); });
   scanLayout->addWidget(btnScanStrip1);
 
-  btnScanStrip2 = new QPushButton("TIRA 2 (Der)");
-  btnScanStrip2->setStyleSheet(
-      "background-color: #9C27B0; color: white; font-weight: bold; padding: "
-      "10px; border-radius: 5px;");
-  btnScanStrip2->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  btnScanStrip2 = new QPushButton("Tira 2");
   connect(btnScanStrip2, &QPushButton::clicked, [this]() { startScan(2); });
   scanLayout->addWidget(btnScanStrip2);
 
+  // Botón Escanear Todo
+  btnScanDual = new QPushButton("🚀 ESCANEAR 12 FOTOS (Todo)");
+  btnScanDual->setStyleSheet(
+      "background-color: #E91E63; color: white; font-weight: bold; padding: "
+      "10px; border-radius: 5px; font-size: 14px;");
+  btnScanDual->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  connect(btnScanDual, &QPushButton::clicked, this, &ScannerApp::startScanDual);
+  scanLayout->addWidget(btnScanDual);
+
   mainLayout->addLayout(scanLayout);
 
-  // --- BARRA INFERIOR (BOTONES DE GUARDADO) ---
+  // --- BARRA INFERIOR (GUARDADO) ---
   QHBoxLayout *saveLayout = new QHBoxLayout();
 
-  // Botón 1: Guardar Auto (Ruta .bscanner)
   btnSaveAuto = new QPushButton("GUARDAR TODO (Auto)");
   btnSaveAuto->setToolTip("Guarda en: " + m_currentSaveDir);
   btnSaveAuto->setStyleSheet(
@@ -84,7 +85,6 @@ ScannerApp::ScannerApp() {
   btnSaveAuto->setEnabled(false);
   saveLayout->addWidget(btnSaveAuto);
 
-  // Botón 2: Guardar En... (Cambia ruta por defecto)
   btnSaveSelect = new QPushButton("GUARDAR TODO EN...");
   btnSaveSelect->setToolTip("Elige carpeta y la establece como predeterminada");
   btnSaveSelect->setStyleSheet(
@@ -111,21 +111,18 @@ ScannerApp::ScannerApp() {
   mainLayout->addWidget(tabWidget);
 }
 
-// --- GESTIÓN DE CONFIGURACIÓN ($HOME/.bscanner) ---
+// --- GESTIÓN DE CONFIGURACIÓN ---
 void ScannerApp::loadConfig() {
   QString configPath = QDir::home().filePath(".bscanner");
   QFile file(configPath);
-
   if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
     QTextStream in(&file);
     QString path = in.readLine().trimmed();
     if (!path.isEmpty() && QDir(path).exists()) {
       m_currentSaveDir = path;
-      qDebug() << "Configuración cargada:" << m_currentSaveDir;
       return;
     }
   }
-  // Si falla o no existe, usar Pictures por defecto
   m_currentSaveDir =
       QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
 }
@@ -136,22 +133,30 @@ void ScannerApp::saveConfig() {
   if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
     QTextStream out(&file);
     out << m_currentSaveDir;
-    qDebug() << "Configuración guardada:" << m_currentSaveDir;
   }
 }
 
-// --- LÓGICA DE NOMBRES SCNxxxxxx ---
+// --- GESTIÓN DE PESTAÑAS ---
+void ScannerApp::closeTab(int index) {
+  QWidget *widget = tabWidget->widget(index);
+  tabWidget->removeTab(index);
+  delete widget;
+  if (tabWidget->count() == 0) {
+    btnSaveAuto->setEnabled(false);
+    btnSaveSelect->setEnabled(false);
+  }
+}
+
+// --- LÓGICA DE NOMBRES ---
 QString ScannerApp::getNextFileName(const QDir &dir, bool &limitReached) {
   limitReached = false;
   QStringList filters;
   filters << "SCN*.jpg";
-
   dir.refresh();
   QStringList files = dir.entryList(filters, QDir::Files);
 
   int maxNum = 0;
   QRegularExpression re("SCN(\\d+)\\.jpg");
-
   for (const QString &file : files) {
     QRegularExpressionMatch match = re.match(file);
     if (match.hasMatch()) {
@@ -169,20 +174,16 @@ QString ScannerApp::getNextFileName(const QDir &dir, bool &limitReached) {
 }
 
 // --- GUARDADO ---
-
-// Botón individual (Desde el editor)
 void ScannerApp::saveSinglePhoto() {
   PhotoEditor *senderEditor = qobject_cast<PhotoEditor *>(sender());
   if (!senderEditor)
     return;
 
-  // Abrir diálogo de selección de archivo
-  QString suggestedName = senderEditor->getFileName(); // Ej: Foto_1-1.jpg
+  QString suggestedName = senderEditor->getFileName();
   QString filter = "Imágenes JPEG (*.jpg)";
-
   QString fileName = QFileDialog::getSaveFileName(
-      this, "Guardar Foto Individual",
-      QDir(m_currentSaveDir).filePath(suggestedName), filter);
+      this, "Guardar Foto", QDir(m_currentSaveDir).filePath(suggestedName),
+      filter);
 
   if (fileName.isEmpty())
     return;
@@ -192,68 +193,47 @@ void ScannerApp::saveSinglePhoto() {
     try {
       cv::imwrite(fileName.toStdString(), img);
     } catch (...) {
-      QMessageBox::critical(this, "Error", "No se pudo escribir el archivo.");
+      QMessageBox::critical(this, "Error", "Error al guardar.");
     }
   }
 }
 
-// Botón "Guardar Todo (Auto)"
 void ScannerApp::saveAllAuto() { performBatchSave(m_currentSaveDir); }
 
-// Botón "Guardar Todo En..."
 void ScannerApp::saveAllSelectDir() {
   QString dir = QFileDialog::getExistingDirectory(
-      this, "Seleccionar Carpeta de Destino", m_currentSaveDir,
+      this, "Seleccionar Carpeta", m_currentSaveDir,
       QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
   if (!dir.isEmpty()) {
     m_currentSaveDir = dir;
-    saveConfig(); // Actualizar el archivo .bscanner
-
-    // Actualizar tooltip
+    saveConfig();
     btnSaveAuto->setToolTip("Guarda en: " + m_currentSaveDir);
-
     performBatchSave(m_currentSaveDir);
   }
 }
 
-// Lógica común de guardado masivo
 void ScannerApp::performBatchSave(QString targetDirPath) {
   if (tabWidget->count() == 0)
     return;
-
   QDir dir(targetDirPath);
-  if (!dir.exists()) {
-    QMessageBox::critical(this, "Error", "La carpeta de destino no existe.");
+  if (!dir.exists())
     return;
-  }
 
-  // Verificar límite antes de empezar
   bool limitReached = false;
   getNextFileName(dir, limitReached);
-
   if (limitReached) {
-    QMessageBox::StandardButton reply;
-    reply =
-        QMessageBox::question(this, "Límite Alcanzado",
-                              "La carpeta contiene SCN999999.jpg.\n¿Quieres "
-                              "crear una subcarpeta nueva y guardar allí?",
-                              QMessageBox::Yes | QMessageBox::No);
-
-    if (reply == QMessageBox::Yes) {
+    if (QMessageBox::question(this, "Límite", "Crear carpeta nueva?",
+                              QMessageBox::Yes | QMessageBox::No) ==
+        QMessageBox::Yes) {
       QString newFolderName =
           "Archivados_" +
           QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
-      if (dir.mkdir(newFolderName)) {
+      if (dir.mkdir(newFolderName))
         dir.cd(newFolderName);
-        // Opcional: ¿Quieres que esta nueva carpeta sea el defecto a futuro?
-        // m_currentSaveDir = dir.absolutePath(); saveConfig();
-      } else {
-        QMessageBox::critical(this, "Error", "No se pudo crear la carpeta.");
+      else
         return;
-      }
-    } else {
+    } else
       return;
-    }
   }
 
   int count = 0;
@@ -261,71 +241,144 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
     PhotoEditor *editor = qobject_cast<PhotoEditor *>(tabWidget->widget(i));
     if (editor) {
       bool dummy;
-      QString name =
-          getNextFileName(dir, dummy); // Recalcular nombre para cada foto
-
+      QString name = getNextFileName(dir, dummy);
       cv::Mat img = editor->getProcessedImage();
       if (!img.empty()) {
-        QString fullPath = dir.filePath(name);
-        cv::imwrite(fullPath.toStdString(), img);
+        cv::imwrite(dir.filePath(name).toStdString(), img);
         count++;
       }
     }
   }
-
-  QMessageBox::information(this, "Guardado Masivo",
-                           QString("Se han guardado %1 fotos en:\n%2")
-                               .arg(count)
-                               .arg(dir.absolutePath()));
+  QMessageBox::information(
+      this, "Hecho",
+      QString("Guardadas %1 fotos en:\n%2").arg(count).arg(dir.absolutePath()));
 }
 
-void ScannerApp::closeTab(int index) {
-  QWidget *widget = tabWidget->widget(index);
-  tabWidget->removeTab(index);
-  delete widget;
-  if (tabWidget->count() == 0) {
-    btnSaveAuto->setEnabled(false);
-    btnSaveSelect->setEnabled(false);
+// --- HELPER DE PROCESADO ---
+void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
+                                    bool isColorNeg) {
+  if (photo.empty() || cv::countNonZero(cv::mean(photo)) == 0)
+    return;
+
+  cv::rotate(photo, photo, cv::ROTATE_90_CLOCKWISE);
+
+  if (isColorNeg) {
+    std::vector<cv::Mat> channels;
+    cv::split(photo, channels);
+    for (int c = 0; c < 3; c++)
+      cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX);
+    cv::merge(channels, photo);
+  } else {
+    cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX);
   }
+
+  QString fileName = QString("Foto_%1-%2.jpg").arg(stripNum).arg(photoNum);
+  QString infoText = QString("TIRA %1 - FOTO %2  |  %3 x %4 px")
+                         .arg(stripNum)
+                         .arg(photoNum)
+                         .arg(photo.cols)
+                         .arg(photo.rows);
+
+  PhotoEditor *editor = new PhotoEditor(photo, infoText, fileName);
+  connect(editor, &PhotoEditor::saveRequested, this,
+          &ScannerApp::saveSinglePhoto);
+  tabWidget->addTab(editor, QString("%1-%2").arg(stripNum).arg(photoNum));
 }
 
+// --- ESCANEO INDIVIDUAL (LEGACY) ---
 void ScannerApp::startScan(int stripNumber) {
   int dpi = cmbDpi->currentText().toInt();
   bool isColorNeg = (cmbFilmType->currentIndex() == 1);
 
-  // Bloquear UI
+  double x_pos = (stripNumber == 2) ? 39.5 : 2.5;
+
   btnScanStrip1->setEnabled(false);
   btnScanStrip2->setEnabled(false);
+  btnScanDual->setEnabled(false);
+  cmbDpi->setEnabled(false);
+  cmbFilmType->setEnabled(false);
+
+  lblStatus->setText("Escaneando...");
+  QCoreApplication::processEvents();
+
+  QString errorMsg;
+  cv::Mat strip;
+  try {
+    strip = scanner.scan_strip(dpi, x_pos, 0.0, errorMsg);
+  } catch (...) {
+    errorMsg = "Error escaneo";
+  }
+
+  if (strip.empty()) {
+    QMessageBox::critical(this, "Error", errorMsg);
+    btnScanStrip1->setEnabled(true);
+    btnScanStrip2->setEnabled(true);
+    btnScanDual->setEnabled(true);
+    cmbDpi->setEnabled(true);
+    cmbFilmType->setEnabled(true);
+    return;
+  }
+
+  cv::bitwise_not(strip, strip);
+
+  double offset_Y_mm = 9.0;
+  double photo_H_mm = 36.0;
+  double gap_mm = 2.0;
+  double px_per_mm = (double)strip.cols / 24.0;
+
+  for (int i = 0; i < 6; ++i) {
+    double y_mm = offset_Y_mm + (i * (photo_H_mm + gap_mm));
+    int y_px = (int)(y_mm * px_per_mm);
+    int h_px = (int)(photo_H_mm * px_per_mm);
+
+    if (y_px + h_px <= strip.rows) {
+      cv::Rect roi(0, y_px, strip.cols, h_px);
+      processAndAddPhoto(strip(roi).clone(), stripNumber, i + 1, isColorNeg);
+    }
+  }
+
+  lblStatus->setText("Listo.");
+  btnScanStrip1->setEnabled(true);
+  btnScanStrip2->setEnabled(true);
+  btnScanDual->setEnabled(true);
+  btnSaveAuto->setEnabled(true);
+  btnSaveSelect->setEnabled(true);
+  cmbDpi->setEnabled(true);
+  cmbFilmType->setEnabled(true);
+}
+
+// --- ESCANEO DUAL (NUEVO) ---
+void ScannerApp::startScanDual() {
+  int dpi = cmbDpi->currentText().toInt();
+  bool isColorNeg = (cmbFilmType->currentIndex() == 1);
+
+  btnScanStrip1->setEnabled(false);
+  btnScanStrip2->setEnabled(false);
+  btnScanDual->setEnabled(false);
   btnSaveAuto->setEnabled(false);
   btnSaveSelect->setEnabled(false);
   cmbDpi->setEnabled(false);
   cmbFilmType->setEnabled(false);
 
-  double x_pos = (stripNumber == 2) ? (2.5 + 37.0) : 2.5;
-
-  lblStatus->setText(
-      QString("Escaneando TIRA %1 a %2 DPI...").arg(stripNumber).arg(dpi));
-  lblStatus->setStyleSheet("color: blue; font-weight: bold;");
+  lblStatus->setText("Escaneando SUPERFICIE COMPLETA (Tardará un poco)...");
+  lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
   QCoreApplication::processEvents();
 
   QString errorMsg;
-  cv::Mat strip;
+  cv::Mat bigImage;
 
   try {
-    strip = scanner.scan_strip(dpi, x_pos, errorMsg);
+    // Escanea 62mm de ancho desde la posición 2.5
+    bigImage = scanner.scan_strip(dpi, 2.5, 62.0, errorMsg);
   } catch (const std::exception &e) {
-    errorMsg = QString("Excepción SANE: %1").arg(e.what());
-  } catch (...) {
-    errorMsg = "Error desconocido.";
+    errorMsg = e.what();
   }
 
-  if (strip.empty()) {
+  if (bigImage.empty()) {
     QMessageBox::critical(this, "Error", errorMsg);
-    lblStatus->setText("Error: " + errorMsg);
-    lblStatus->setStyleSheet("color: red;");
-    // Restaurar botones
     btnScanStrip1->setEnabled(true);
     btnScanStrip2->setEnabled(true);
+    btnScanDual->setEnabled(true);
     cmbDpi->setEnabled(true);
     cmbFilmType->setEnabled(true);
     return;
@@ -334,70 +387,56 @@ void ScannerApp::startScan(int stripNumber) {
   lblStatus->setText("Procesando...");
   QCoreApplication::processEvents();
 
-  try {
-    cv::bitwise_not(strip, strip);
-    // No hacemos tabWidget->clear() para permitir acumular tiras si se desea,
-    // pero si prefieres limpiar, descomenta la siguiente línea:
-    tabWidget->clear();
+  cv::bitwise_not(bigImage, bigImage);
+  tabWidget->clear();
 
-    double offset_Y_mm = 9;
-    double photo_H_mm = 36.0;
-    double gap_mm = 2.0;
-    double scan_W_mm = 24.0;
-    double px_per_mm = (double)strip.cols / scan_W_mm;
+  double scan_W_total_mm = 62.0;
+  double px_per_mm = (double)bigImage.cols / scan_W_total_mm;
 
+  int x1_px = 0;                            // Tira 1 en 0mm
+  int x2_px = (int)(37.0 * px_per_mm);      // Tira 2 empieza a +37mm
+  int w_strip_px = (int)(24.0 * px_per_mm); // Ancho de tira 24mm
+
+  double offset_Y_mm = 9.0;
+  double photo_H_mm = 36.0;
+  double gap_mm = 2.0;
+
+  // Tira 1
+  if (x1_px + w_strip_px <= bigImage.cols) {
+    cv::Rect roi1(x1_px, 0, w_strip_px, bigImage.rows);
+    cv::Mat strip1 = bigImage(roi1);
     for (int i = 0; i < 6; ++i) {
       double y_mm = offset_Y_mm + (i * (photo_H_mm + gap_mm));
       int y_px = (int)(y_mm * px_per_mm);
       int h_px = (int)(photo_H_mm * px_per_mm);
-
-      if (y_px < 0)
-        y_px = 0;
-      if (y_px >= strip.rows)
-        continue;
-      if (y_px + h_px > strip.rows)
-        h_px = strip.rows - y_px;
-
-      if (h_px > 10 && strip.cols > 10) {
-        cv::Rect roi(0, y_px, strip.cols, h_px);
-        cv::Mat photo = strip(roi).clone();
-        cv::rotate(photo, photo, cv::ROTATE_90_CLOCKWISE);
-
-        if (cv::countNonZero(cv::mean(photo)) > 0) {
-          if (isColorNeg) {
-            std::vector<cv::Mat> channels;
-            cv::split(photo, channels);
-            for (int c = 0; c < 3; c++)
-              cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX);
-            cv::merge(channels, photo);
-          } else {
-            cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX);
-          }
-        }
-
-        QString fileName =
-            QString("Foto_%1-%2.jpg").arg(stripNumber).arg(i + 1);
-        QString infoText = QString("TIRA %1 - FOTO %2  |  %3 x %4 px")
-                               .arg(stripNumber)
-                               .arg(i + 1)
-                               .arg(photo.cols)
-                               .arg(photo.rows);
-
-        PhotoEditor *editor = new PhotoEditor(photo, infoText, fileName);
-        connect(editor, &PhotoEditor::saveRequested, this,
-                &ScannerApp::saveSinglePhoto);
-
-        tabWidget->addTab(editor, QString("%1-%2").arg(stripNumber).arg(i + 1));
+      if (y_px + h_px <= strip1.rows) {
+        cv::Rect r(0, y_px, strip1.cols, h_px);
+        processAndAddPhoto(strip1(r).clone(), 1, i + 1, isColorNeg);
       }
     }
-    lblStatus->setText("Estado: Proceso finalizado.");
-    lblStatus->setStyleSheet("color: green; font-weight: bold;");
-  } catch (...) {
-    lblStatus->setText("Error de procesado.");
   }
+
+  // Tira 2
+  if (x2_px + w_strip_px <= bigImage.cols) {
+    cv::Rect roi2(x2_px, 0, w_strip_px, bigImage.rows);
+    cv::Mat strip2 = bigImage(roi2);
+    for (int i = 0; i < 6; ++i) {
+      double y_mm = offset_Y_mm + (i * (photo_H_mm + gap_mm));
+      int y_px = (int)(y_mm * px_per_mm);
+      int h_px = (int)(photo_H_mm * px_per_mm);
+      if (y_px + h_px <= strip2.rows) {
+        cv::Rect r(0, y_px, strip2.cols, h_px);
+        processAndAddPhoto(strip2(r).clone(), 2, i + 1, isColorNeg);
+      }
+    }
+  }
+
+  lblStatus->setText("12 Fotos listas.");
+  lblStatus->setStyleSheet("color: green; font-weight: bold;");
 
   btnScanStrip1->setEnabled(true);
   btnScanStrip2->setEnabled(true);
+  btnScanDual->setEnabled(true);
   btnSaveAuto->setEnabled(true);
   btnSaveSelect->setEnabled(true);
   cmbDpi->setEnabled(true);

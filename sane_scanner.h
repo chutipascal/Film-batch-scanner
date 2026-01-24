@@ -3,7 +3,7 @@
 
 #include <QString>
 #include <map>
-#include <opencv2/opencv.hpp>
+#include <opencv2/opencv.hpp> // <--- ESTO ES CRUCIAL PARA cv::Mat
 #include <sane/sane.h>
 #include <string>
 #include <vector>
@@ -13,8 +13,8 @@ public:
   SaneScanner();
   ~SaneScanner();
 
-  // Ahora pedimos DPI y la posición X de inicio
-  cv::Mat scan_strip(int dpi, double x_mm, QString &errorMsg);
+  // Nueva firma con 'width_mm'
+  cv::Mat scan_strip(int dpi, double x_mm, double width_mm, QString &errorMsg);
 
 private:
   std::map<std::string, int> option_map;

@@ -1,6 +1,7 @@
 #ifndef SCANNER_APP_H
 #define SCANNER_APP_H
 
+// ... (Includes igual) ...
 #include "sane_scanner.h"
 #include <QComboBox>
 #include <QDir>
@@ -17,32 +18,32 @@ public:
 
 private slots:
   void startScan(int stripNumber);
+  void startScanDual(); // <--- NUEVA FUNCIÓN: Escanear todo
   void closeTab(int index);
 
-  // Funciones de guardado
-  void saveAllAuto();      // Botón 1: Usa ruta guardada
-  void saveAllSelectDir(); // Botón 2: Elige ruta y actualiza defecto
-  void saveSinglePhoto();  // Botón individual (con diálogo)
+  void saveAllAuto();
+  void saveAllSelectDir();
+  void saveSinglePhoto();
 
 private:
-  // --- LÓGICA DE ARCHIVOS ---
-  void loadConfig(); // Leer $HOME/.bscanner
-  void saveConfig(); // Escribir $HOME/.bscanner
-  void
-  performBatchSave(QString targetDir); // La lógica común de guardado masivo
-  QString getNextFileName(const QDir &dir,
-                          bool &limitReached); // Calcular SCNxxxxxx
+  void loadConfig();
+  void saveConfig();
+  void performBatchSave(QString targetDir);
+  QString getNextFileName(const QDir &dir, bool &limitReached);
 
-  QString m_currentSaveDir; // Ruta actual por defecto
+  // Función auxiliar para procesar una sub-imagen (recorte)
+  void processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
+                          bool isColorNeg);
 
-  // --- GUI ---
+  QString m_currentSaveDir;
   SaneScanner scanner;
 
   QPushButton *btnScanStrip1;
   QPushButton *btnScanStrip2;
+  QPushButton *btnScanDual; // <--- NUEVO BOTÓN
 
-  QPushButton *btnSaveAuto;   // Botón Guardar Rápido
-  QPushButton *btnSaveSelect; // Botón Guardar En...
+  QPushButton *btnSaveAuto;
+  QPushButton *btnSaveSelect;
 
   QComboBox *cmbDpi;
   QComboBox *cmbFilmType;
