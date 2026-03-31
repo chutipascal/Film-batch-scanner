@@ -22,32 +22,35 @@ signals:
 
 private slots:
   void updateImage();
-
-  // Funciones de rotación
   void rotateRight();
   void flipMirror();
 
 private:
   cv::Mat m_originalMat;
   QString m_fileName;
+  bool m_isReady;
 
   QLabel *m_imageLabel;
 
+  // Sliders de Exposición
   QSlider *m_sliderBrightness;
   QSlider *m_sliderContrast;
   QSlider *m_sliderGamma;
 
+  // ---> NUEVOS SLIDERS DE COLOR <---
+  QSlider *m_sliderRed;
+  QSlider *m_sliderBlue;
+
+  // Etiquetas numéricas
   QLabel *m_valBrightness;
   QLabel *m_valContrast;
   QLabel *m_valGamma;
+  QLabel *m_valRed;  // Nuevo
+  QLabel *m_valBlue; // Nuevo
 
-  // Botones
   QPushButton *m_btnRotate;
   QPushButton *m_btnFlip;
   QPushButton *m_btnSave;
-
-  // ---> ESTO ES LO QUE FALTABA <---
-  bool m_isReady;
 };
 
 #endif

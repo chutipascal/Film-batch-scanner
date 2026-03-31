@@ -4,28 +4,42 @@
 #include <QImage>
 #include <QPixmap>
 #include <QScrollArea>
+#include <QTimer> // <--- IMPORTANTE
 #include <QVBoxLayout>
 #include <cmath>
+#include <vector>
 
 PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
                          QString fileName, QWidget *parent)
     : QWidget(parent), m_fileName(fileName) {
 
-  // --- SEGURIDAD: Inicializar todo a nullptr ---
+  // Inicialización a Null
   m_sliderBrightness = nullptr;
   m_sliderContrast = nullptr;
   m_sliderGamma = nullptr;
+  m_sliderRed = nullptr;
+  m_sliderBlue = nullptr;
   m_imageLabel = nullptr;
   m_valBrightness = nullptr;
   m_valContrast = nullptr;
   m_valGamma = nullptr;
-  m_isReady = false; // <--- BANDERA DE SEGURIDAD IMPORTANTE
+  m_valRed = nullptr;
+  m_valBlue = nullptr;
+  m_isReady = false;
 
-  m_originalMat = originalImage.clone();
+  // Clonar imagen (y asegurar 3 canales BGR para evitar problemas de memoria)
+  if (originalImage.empty()) {
+    m_originalMat = cv::Mat::zeros(100, 100, CV_8UC3);
+  } else {
+    m_originalMat = originalImage.clone();
+    if (m_originalMat.channels() == 1) {
+      cv::cvtColor(m_originalMat, m_originalMat, cv::COLOR_GRAY2BGR);
+    }
+  }
 
   QVBoxLayout *layout = new QVBoxLayout(this);
 
-  // 1. Visualización
+  // 1. Visor
   QScrollArea *scroll = new QScrollArea();
   m_imageLabel = new QLabel();
   m_imageLabel->setAlignment(Qt::AlignCenter);
@@ -34,82 +48,105 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
   scroll->setAlignment(Qt::AlignCenter);
   layout->addWidget(scroll, 1);
 
-  // 2. Panel de Controles
-  QGroupBox *controlPanel = new QGroupBox("Ajustes de Revelado");
-  controlPanel->setStyleSheet(
-      "QGroupBox { font-weight: bold; border: 1px solid #999; border-radius: "
-      "5px; margin-top: 10px; background-color: #f0f0f0; }");
-  controlPanel->setMaximumHeight(300);
-
+  // 2. Controles
+  QGroupBox *controlPanel = new QGroupBox("Revelado Digital");
+  controlPanel->setStyleSheet("QGroupBox { border: 1px solid gray; "
+                              "border-radius: 5px; margin-top: 5px; }");
+  controlPanel->setMaximumHeight(380);
   QVBoxLayout *panelLayout = new QVBoxLayout(controlPanel);
 
-  auto createSliderRow = [&](QString name, QSlider *&slider, QLabel *&valLabel,
-                             int min, int max, int def) {
-    QHBoxLayout *row = new QHBoxLayout();
-    QLabel *lblName = new QLabel(name);
-    lblName->setFixedWidth(120);
-    lblName->setStyleSheet("color: black; font-weight: bold;");
+  // --- CREACIÓN EXPLÍCITA DE SLIDERS (Sin Lambdas para evitar errores de
+  // puntero) ---
 
-    slider = new QSlider(Qt::Horizontal);
-    slider->setRange(min, max);
-    slider->setValue(def);
+  // Brillo
+  QHBoxLayout *r1 = new QHBoxLayout();
+  r1->addWidget(new QLabel("Brillo:"));
+  m_sliderBrightness = new QSlider(Qt::Horizontal);
+  m_sliderBrightness->setRange(-100, 100);
+  m_sliderBrightness->setValue(0);
+  r1->addWidget(m_sliderBrightness);
+  m_valBrightness = new QLabel("0");
+  r1->addWidget(m_valBrightness);
+  panelLayout->addLayout(r1);
 
-    valLabel = new QLabel(QString::number(def));
-    valLabel->setFixedWidth(40);
-    valLabel->setStyleSheet("color: blue; font-weight: bold;");
-    valLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  // Contraste
+  QHBoxLayout *r2 = new QHBoxLayout();
+  r2->addWidget(new QLabel("Contraste:"));
+  m_sliderContrast = new QSlider(Qt::Horizontal);
+  m_sliderContrast->setRange(1, 300);
+  m_sliderContrast->setValue(100);
+  r2->addWidget(m_sliderContrast);
+  m_valContrast = new QLabel("100");
+  r2->addWidget(m_valContrast);
+  panelLayout->addLayout(r2);
 
-    row->addWidget(lblName);
-    row->addWidget(slider);
-    row->addWidget(valLabel);
-    panelLayout->addLayout(row);
+  // Gamma
+  QHBoxLayout *r3 = new QHBoxLayout();
+  r3->addWidget(new QLabel("Gamma:"));
+  m_sliderGamma = new QSlider(Qt::Horizontal);
+  m_sliderGamma->setRange(1, 500);
+  m_sliderGamma->setValue(220);
+  r3->addWidget(m_sliderGamma);
+  m_valGamma = new QLabel("220");
+  r3->addWidget(m_valGamma);
+  panelLayout->addLayout(r3);
 
-    connect(slider, &QSlider::valueChanged, this, &PhotoEditor::updateImage);
-  };
+  // Rojo
+  QHBoxLayout *r4 = new QHBoxLayout();
+  r4->addWidget(new QLabel("Rojo (Tint):"));
+  m_sliderRed = new QSlider(Qt::Horizontal);
+  m_sliderRed->setRange(50, 150);
+  m_sliderRed->setValue(100);
+  r4->addWidget(m_sliderRed);
+  m_valRed = new QLabel("100");
+  r4->addWidget(m_valRed);
+  panelLayout->addLayout(r4);
 
-  createSliderRow("Brillo:", m_sliderBrightness, m_valBrightness, -100, 100, 0);
-  createSliderRow("Contraste:", m_sliderContrast, m_valContrast, 1, 300, 100);
-  createSliderRow("Gamma:", m_sliderGamma, m_valGamma, 1, 500, 220);
+  // Azul
+  QHBoxLayout *r5 = new QHBoxLayout();
+  r5->addWidget(new QLabel("Azul (Temp):"));
+  m_sliderBlue = new QSlider(Qt::Horizontal);
+  m_sliderBlue->setRange(50, 150);
+  m_sliderBlue->setValue(100);
+  r5->addWidget(m_sliderBlue);
+  m_valBlue = new QLabel("100");
+  r5->addWidget(m_valBlue);
+  panelLayout->addLayout(r5);
 
-  // Herramientas
-  QHBoxLayout *toolsLayout = new QHBoxLayout();
+  // Botones
+  QHBoxLayout *tools = new QHBoxLayout();
+  m_btnRotate = new QPushButton("Rotar");
+  m_btnFlip = new QPushButton("Espejo");
+  tools->addWidget(m_btnRotate);
+  tools->addWidget(m_btnFlip);
+  panelLayout->addLayout(tools);
 
-  m_btnRotate = new QPushButton("↻ Rotar 90°");
-  m_btnRotate->setStyleSheet("background-color: #607D8B; color: white; "
-                             "padding: 5px; font-weight: bold;");
-  connect(m_btnRotate, &QPushButton::clicked, this, &PhotoEditor::rotateRight);
-
-  m_btnFlip = new QPushButton("↔ Espejo");
-  m_btnFlip->setStyleSheet("background-color: #607D8B; color: white; padding: "
-                           "5px; font-weight: bold;");
-  connect(m_btnFlip, &QPushButton::clicked, this, &PhotoEditor::flipMirror);
-
-  toolsLayout->addWidget(m_btnRotate);
-  toolsLayout->addWidget(m_btnFlip);
-  panelLayout->addLayout(toolsLayout);
-
-  // Botón Guardar
-  m_btnSave = new QPushButton("💾 Guardar como " + m_fileName);
+  m_btnSave = new QPushButton("Guardar: " + m_fileName);
   m_btnSave->setStyleSheet(
-      "background-color: #FF9800; color: white; font-weight: bold; padding: "
-      "8px; margin-top: 5px; border-radius: 4px;");
-  connect(m_btnSave, &QPushButton::clicked, this, &PhotoEditor::saveRequested);
+      "background-color: #FF9800; color: white; padding: 5px;");
   panelLayout->addWidget(m_btnSave);
-
-  QLabel *infoLabel = new QLabel(infoText);
-  infoLabel->setTextFormat(Qt::RichText);
-  infoLabel->setAlignment(Qt::AlignCenter);
-  infoLabel->setStyleSheet("background-color: #ffffff; color: #000000; "
-                           "font-size: 14px; font-weight: bold; padding: 5px; "
-                           "border: 1px solid #ccc; border-radius: 4px;");
-  panelLayout->addWidget(infoLabel);
 
   layout->addWidget(controlPanel);
 
-  // --- ACTIVAR BANDERA ---
+  // 3. CONEXIONES
+  connect(m_sliderBrightness, &QSlider::valueChanged, this,
+          &PhotoEditor::updateImage);
+  connect(m_sliderContrast, &QSlider::valueChanged, this,
+          &PhotoEditor::updateImage);
+  connect(m_sliderGamma, &QSlider::valueChanged, this,
+          &PhotoEditor::updateImage);
+  connect(m_sliderRed, &QSlider::valueChanged, this, &PhotoEditor::updateImage);
+  connect(m_sliderBlue, &QSlider::valueChanged, this,
+          &PhotoEditor::updateImage);
+  connect(m_btnRotate, &QPushButton::clicked, this, &PhotoEditor::rotateRight);
+  connect(m_btnFlip, &QPushButton::clicked, this, &PhotoEditor::flipMirror);
+  connect(m_btnSave, &QPushButton::clicked, this, &PhotoEditor::saveRequested);
+
+  // 4. INICIALIZACIÓN DIFERIDA (El Truco Mágico)
   m_isReady = true;
-  // Ahora sí podemos actualizar la imagen sin riesgo
-  updateImage();
+  // No llamamos a updateImage() directamente. Lo programamos para "dentro de un
+  // rato" (0ms = próximo ciclo)
+  QTimer::singleShot(0, this, SLOT(updateImage()));
 }
 
 void PhotoEditor::rotateRight() {
@@ -131,36 +168,49 @@ void PhotoEditor::flipMirror() {
 }
 
 cv::Mat PhotoEditor::getProcessedImage() {
-  if (m_originalMat.empty())
+  if (m_originalMat.empty() || !m_isReady)
     return cv::Mat();
-  // Si los controles no están listos, devolver original
-  if (!m_isReady || !m_sliderBrightness)
-    return m_originalMat;
+  if (!m_sliderBrightness || !m_sliderBlue)
+    return m_originalMat; // Chequeo rápido
 
-  int brightness = m_sliderBrightness->value();
-  double contrast = m_sliderContrast->value() / 100.0;
-  double gamma = m_sliderGamma->value() / 100.0;
+  int bri = m_sliderBrightness->value();
+  double con = m_sliderContrast->value() / 100.0;
+  double gam = m_sliderGamma->value() / 100.0;
+  double r_f = m_sliderRed->value() / 100.0;
+  double b_f = m_sliderBlue->value() / 100.0;
 
-  cv::Mat processed = m_originalMat.clone();
+  cv::Mat proc = m_originalMat.clone();
 
-  if (std::abs(gamma - 1.0) > 0.01) {
-    cv::Mat lookUpTable(1, 256, CV_8U);
-    uchar *p = lookUpTable.ptr();
-    for (int i = 0; i < 256; ++i)
-      p[i] = cv::saturate_cast<uchar>(pow(i / 255.0, gamma) * 255.0);
-    cv::LUT(processed, lookUpTable, processed);
+  // Balance Color
+  std::vector<cv::Mat> ch;
+  cv::split(proc, ch);
+  if (ch.size() == 3) {
+    if (abs(b_f - 1.0) > 0.01)
+      ch[0].convertTo(ch[0], -1, b_f, 0);
+    if (abs(r_f - 1.0) > 0.01)
+      ch[2].convertTo(ch[2], -1, r_f, 0);
+    cv::merge(ch, proc);
   }
 
-  processed.convertTo(processed, -1, contrast, brightness);
-  return processed;
+  // Gamma
+  if (abs(gam - 1.0) > 0.01) {
+    cv::Mat lut(1, 256, CV_8U);
+    uchar *p = lut.ptr();
+    for (int i = 0; i < 256; ++i)
+      p[i] = cv::saturate_cast<uchar>(pow(i / 255.0, gam) * 255.0);
+    cv::LUT(proc, lut, proc);
+  }
+
+  // Brillo/Contraste
+  proc.convertTo(proc, -1, con, bri);
+  return proc;
 }
 
 void PhotoEditor::updateImage() {
-  // Si no estamos listos o no hay etiqueta, no hacer nada (evita CRASH)
   if (!m_isReady || !m_imageLabel)
     return;
 
-  // Actualizar etiquetas texto
+  // Actualizar etiquetas
   if (m_valBrightness)
     m_valBrightness->setText(QString::number(m_sliderBrightness->value()));
   if (m_valContrast)
@@ -169,30 +219,30 @@ void PhotoEditor::updateImage() {
   if (m_valGamma)
     m_valGamma->setText(
         QString::number(m_sliderGamma->value() / 100.0, 'f', 2));
+  if (m_valRed)
+    m_valRed->setText(QString::number(m_sliderRed->value() / 100.0, 'f', 2));
+  if (m_valBlue)
+    m_valBlue->setText(QString::number(m_sliderBlue->value() / 100.0, 'f', 2));
 
-  cv::Mat processed = getProcessedImage();
-  if (processed.empty())
+  cv::Mat proc = getProcessedImage();
+  if (proc.empty())
     return;
 
-  cv::cvtColor(processed, processed, cv::COLOR_BGR2RGB);
-  if (processed.depth() == CV_16U)
-    processed.convertTo(processed, CV_8U, 1.0 / 256.0);
+  // Asegurar formato Visual
+  cv::cvtColor(proc, proc, cv::COLOR_BGR2RGB);
+  if (proc.depth() == CV_16U)
+    proc.convertTo(proc, CV_8U, 1.0 / 256.0);
 
-  // Copia de memoria segura (Línea por línea para evitar problemas de
-  // alineación)
-  QImage qimg(processed.cols, processed.rows, QImage::Format_RGB888);
-  for (int y = 0; y < processed.rows; ++y) {
-    const uchar *srcLine = processed.ptr(y);
-    uchar *dstLine = qimg.scanLine(y);
-    std::memcpy(dstLine, srcLine, processed.cols * 3);
+  // Copia segura a QImage
+  QImage qimg(proc.cols, proc.rows, QImage::Format_RGB888);
+  for (int y = 0; y < proc.rows; ++y) {
+    std::memcpy(qimg.scanLine(y), proc.ptr(y), proc.cols * 3);
   }
 
-  QPixmap pixmap = QPixmap::fromImage(qimg);
-  QPixmap scaled;
-  if (pixmap.height() > pixmap.width()) {
-    scaled = pixmap.scaledToHeight(600, Qt::SmoothTransformation);
-  } else {
-    scaled = pixmap.scaledToWidth(800, Qt::SmoothTransformation);
+  QPixmap pix = QPixmap::fromImage(qimg);
+  // Escalar si es muy grande
+  if (pix.width() > 800 || pix.height() > 600) {
+    pix = pix.scaled(800, 600, Qt::KeepAspectRatio, Qt::SmoothTransformation);
   }
-  m_imageLabel->setPixmap(scaled);
+  m_imageLabel->setPixmap(pix);
 }

@@ -257,17 +257,31 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
 // --- HELPER DE PROCESADO ---
 void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
                                     bool isColorNeg) {
-  if (photo.empty() || cv::countNonZero(cv::mean(photo)) == 0)
+  if (photo.empty())
     return;
+
+  // --- SEGURIDAD: Convertir a 3 canales si o si ---
+  // Si la imagen viene en grises, la pasamos a BGR para que el resto del código
+  // no falle
+  if (photo.channels() == 1) {
+    cv::cvtColor(photo, photo, cv::COLOR_GRAY2BGR);
+  }
+  // ------------------------------------------------
 
   cv::rotate(photo, photo, cv::ROTATE_90_CLOCKWISE);
 
   if (isColorNeg) {
     std::vector<cv::Mat> channels;
     cv::split(photo, channels);
-    for (int c = 0; c < 3; c++)
-      cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX);
-    cv::merge(channels, photo);
+    // Verificar que realmente tenemos 3 canales antes de iterar
+    if (channels.size() >= 3) {
+      for (int c = 0; c < 3; c++)
+        cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX);
+      cv::merge(channels, photo);
+    } else {
+      // Fallback si algo raro pasó
+      cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX);
+    }
   } else {
     cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX);
   }
