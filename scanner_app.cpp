@@ -257,32 +257,42 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
 // --- HELPER DE PROCESADO ---
 void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
                                     bool isColorNeg) {
-  if (photo.empty())
+  if (photo.empty() || photo.cols < 50 || photo.rows < 50)
     return;
 
-  // --- SEGURIDAD: Convertir a 3 canales si o si ---
-  // Si la imagen viene en grises, la pasamos a BGR para que el resto del código
-  // no falle
+  // Recorte de Seguridad (Overscan del 4%)
+  int marginX = photo.cols * 0.04;
+  int marginY = photo.rows * 0.04;
+  cv::Rect safeRoi(marginX, marginY, photo.cols - 2 * marginX,
+                   photo.rows - 2 * marginY);
+
+  photo = photo(safeRoi).clone();
+
+  // Aseguramos que siempre tenga 3 canales para evitar crashes
   if (photo.channels() == 1) {
     cv::cvtColor(photo, photo, cv::COLOR_GRAY2BGR);
   }
-  // ------------------------------------------------
 
   cv::rotate(photo, photo, cv::ROTATE_90_CLOCKWISE);
 
   if (isColorNeg) {
+    // --- PROCESADO COLOR ---
     std::vector<cv::Mat> channels;
     cv::split(photo, channels);
-    // Verificar que realmente tenemos 3 canales antes de iterar
     if (channels.size() >= 3) {
-      for (int c = 0; c < 3; c++)
+      for (int c = 0; c < 3; c++) {
         cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX);
+      }
       cv::merge(channels, photo);
-    } else {
-      // Fallback si algo raro pasó
-      cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX);
     }
   } else {
+    // --- PROCESADO BLANCO Y NEGRO ---
+    // 1. Desaturación Total: Convertimos a gris real
+    cv::cvtColor(photo, photo, cv::COLOR_BGR2GRAY);
+    // 2. Lo devolvemos a BGR (3 canales) para que la UI no se vuelva loca
+    cv::cvtColor(photo, photo, cv::COLOR_GRAY2BGR);
+
+    // 3. Normalizamos el contraste (ahora sobre un gris puro)
     cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX);
   }
 
@@ -298,7 +308,6 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
           &ScannerApp::saveSinglePhoto);
   tabWidget->addTab(editor, QString("%1-%2").arg(stripNum).arg(photoNum));
 }
-
 // --- ESCANEO INDIVIDUAL (LEGACY) ---
 void ScannerApp::startScan(int stripNumber) {
   int dpi = cmbDpi->currentText().toInt();
