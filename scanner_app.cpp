@@ -1,16 +1,19 @@
 #include "scanner_app.h"
 #include "photo_editor.h"
+#include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QButtonGroup>
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrent>
 
 ScannerApp::ScannerApp() {
   setWindowTitle("Visor de Negativos - Epson V600 (Ultimate Edition)");
@@ -51,6 +54,21 @@ ScannerApp::ScannerApp() {
   cmbFilmType->setMinimumWidth(140);
   scanLayout->addWidget(cmbFilmType);
 
+  scanLayout->addSpacing(15);
+
+  // Formato de fotograma: completo (24x36) o medio (18x24, cámaras PEN)
+  QLabel *lblFrame = new QLabel("Formato:");
+  lblFrame->setStyleSheet("font-weight: bold;");
+  scanLayout->addWidget(lblFrame);
+
+  rbFullFrame = new QRadioButton("Full frame (24x36)");
+  rbHalfFrame = new QRadioButton("Half frame (18x24)");
+  QButtonGroup *frameGroup = new QButtonGroup(this);
+  frameGroup->addButton(rbFullFrame);
+  frameGroup->addButton(rbHalfFrame);
+  scanLayout->addWidget(rbFullFrame);
+  scanLayout->addWidget(rbHalfFrame);
+
   scanLayout->addSpacing(20);
 
   // Botones Individuales
@@ -63,7 +81,7 @@ ScannerApp::ScannerApp() {
   scanLayout->addWidget(btnScanStrip2);
 
   // Botón Escanear Todo
-  btnScanDual = new QPushButton("🚀 ESCANEAR 12 FOTOS (Todo)");
+  btnScanDual = new QPushButton();
   btnScanDual->setStyleSheet(
       "background-color: #E91E63; color: white; font-weight: bold; padding: "
       "10px; border-radius: 5px; font-size: 14px;");
@@ -72,6 +90,24 @@ ScannerApp::ScannerApp() {
   scanLayout->addWidget(btnScanDual);
 
   mainLayout->addLayout(scanLayout);
+
+  // Restaurar la última resolución y tipo de película usados
+  int dpiIdx = cmbDpi->findText(m_cfgDpi);
+  if (dpiIdx >= 0)
+    cmbDpi->setCurrentIndex(dpiIdx);
+  if (m_cfgFilmType >= 0 && m_cfgFilmType < cmbFilmType->count())
+    cmbFilmType->setCurrentIndex(m_cfgFilmType);
+  (m_cfgHalfFrame ? rbHalfFrame : rbFullFrame)->setChecked(true);
+  updateScanDualLabel();
+  // Guardar en cuanto el usuario los cambie
+  connect(cmbDpi, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          [this]() { saveConfig(); });
+  connect(cmbFilmType, QOverload<int>::of(&QComboBox::currentIndexChanged),
+          this, [this]() { saveConfig(); });
+  connect(rbHalfFrame, &QRadioButton::toggled, this, [this]() {
+    updateScanDualLabel();
+    saveConfig();
+  });
 
   // --- BARRA INFERIOR (GUARDADO) ---
   QHBoxLayout *saveLayout = new QHBoxLayout();
@@ -109,30 +145,63 @@ ScannerApp::ScannerApp() {
   connect(tabWidget, &QTabWidget::tabCloseRequested, this,
           &ScannerApp::closeTab);
   mainLayout->addWidget(tabWidget);
+
+  connect(&m_scanWatcher, &QFutureWatcher<ScanResult>::finished, this,
+          &ScannerApp::onScanFinished);
+}
+
+void ScannerApp::closeEvent(QCloseEvent *event) {
+  // El hilo de escaneo usa 'scanner'; no se puede destruir a mitad de lectura.
+  if (m_scanActive) {
+    QMessageBox::information(this, "Escaneo en curso",
+                             "Espera a que termine el escaneo antes de salir.");
+    event->ignore();
+    return;
+  }
+  event->accept();
 }
 
 // --- GESTIÓN DE CONFIGURACIÓN ---
+// Formato de ~/.bscanner:
+//   línea 1: carpeta de destino (compatible con versiones anteriores)
+//   resto:   clave=valor  (dpi=1200, film=0|1, frame=full|half)
 void ScannerApp::loadConfig() {
-  QString configPath = QDir::home().filePath(".bscanner");
-  QFile file(configPath);
-  if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-    QTextStream in(&file);
-    QString path = in.readLine().trimmed();
-    if (!path.isEmpty() && QDir(path).exists()) {
-      m_currentSaveDir = path;
-      return;
-    }
-  }
   m_currentSaveDir =
       QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+
+  QFile file(QDir::home().filePath(".bscanner"));
+  if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    return;
+
+  QTextStream in(&file);
+  QString path = in.readLine().trimmed();
+  if (!path.isEmpty() && QDir(path).exists())
+    m_currentSaveDir = path;
+
+  while (!in.atEnd()) {
+    QString line = in.readLine().trimmed();
+    int eq = line.indexOf('=');
+    if (eq <= 0)
+      continue;
+    QString key = line.left(eq).trimmed();
+    QString val = line.mid(eq + 1).trimmed();
+    if (key == "dpi")
+      m_cfgDpi = val;
+    else if (key == "film")
+      m_cfgFilmType = val.toInt();
+    else if (key == "frame")
+      m_cfgHalfFrame = (val == "half");
+  }
 }
 
 void ScannerApp::saveConfig() {
-  QString configPath = QDir::home().filePath(".bscanner");
-  QFile file(configPath);
+  QFile file(QDir::home().filePath(".bscanner"));
   if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
     QTextStream out(&file);
-    out << m_currentSaveDir;
+    out << m_currentSaveDir << "\n";
+    out << "dpi=" << cmbDpi->currentText() << "\n";
+    out << "film=" << cmbFilmType->currentIndex() << "\n";
+    out << "frame=" << (rbHalfFrame->isChecked() ? "half" : "full") << "\n";
   }
 }
 
@@ -144,6 +213,16 @@ void ScannerApp::closeTab(int index) {
   if (tabWidget->count() == 0) {
     btnSaveAuto->setEnabled(false);
     btnSaveSelect->setEnabled(false);
+  }
+}
+
+void ScannerApp::clearTabs() {
+  // QTabWidget::clear() no destruye los widgets: hay que borrarlos a mano o
+  // cada PhotoEditor (con su imagen a resolución completa) queda en memoria.
+  while (tabWidget->count() > 0) {
+    QWidget *widget = tabWidget->widget(0);
+    tabWidget->removeTab(0);
+    delete widget;
   }
 }
 
@@ -281,7 +360,9 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
     cv::split(photo, channels);
     if (channels.size() >= 3) {
       for (int c = 0; c < 3; c++) {
-        cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX);
+        // Salida siempre en 8 bits (aunque el escaneo sea de 16)
+        cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX,
+                      CV_8U);
       }
       cv::merge(channels, photo);
     }
@@ -293,7 +374,7 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
     cv::cvtColor(photo, photo, cv::COLOR_GRAY2BGR);
 
     // 3. Normalizamos el contraste (ahora sobre un gris puro)
-    cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX);
+    cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX, CV_8U);
   }
 
   QString fileName = QString("Foto_%1-%2.jpg").arg(stripNum).arg(photoNum);
@@ -308,160 +389,159 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
           &ScannerApp::saveSinglePhoto);
   tabWidget->addTab(editor, QString("%1-%2").arg(stripNum).arg(photoNum));
 }
-// --- ESCANEO INDIVIDUAL (LEGACY) ---
-void ScannerApp::startScan(int stripNumber) {
-  int dpi = cmbDpi->currentText().toInt();
-  bool isColorNeg = (cmbFilmType->currentIndex() == 1);
+// --- ESCANEO ---
 
-  double x_pos = (stripNumber == 2) ? 39.5 : 2.5;
+// Geometría del portanegativos de la V600 (mm)
+namespace {
+const double kStrip1X_mm = 2.5;    // Posición X de la tira 1
+const double kStrip2X_mm = 39.5;   // Posición X de la tira 2
+const double kStripW_mm = 24.0;    // Ancho de una tira
+const double kDualW_mm = 62.0;     // Ancho escaneado en modo "todo"
+const double kOffsetY_mm = 9.0;    // Inicio del primer fotograma
 
-  btnScanStrip1->setEnabled(false);
-  btnScanStrip2->setEnabled(false);
-  btnScanDual->setEnabled(false);
-  cmbDpi->setEnabled(false);
-  cmbFilmType->setEnabled(false);
+// Geometría de los fotogramas a lo largo de la tira
+struct FrameFormat {
+  double photoH_mm; // Largo del fotograma en el sentido de la tira
+  double gap_mm;    // Separación entre fotogramas
+  int perStrip;     // Fotogramas por tira
+};
+// Full frame: 24x36 mm, paso de 38 mm -> 6 por tira
+const FrameFormat kFullFrame = {36.0, 2.0, 6};
+// Half frame (Olympus PEN y similares): 18x24 mm, paso de 19 mm (la mitad
+// que en full frame) -> 12 por tira. Termina en 9 + 11*19 + 18 = 236 mm,
+// dentro de los 240 mm que se escanean.
+const FrameFormat kHalfFrame = {18.0, 1.0, 12};
+} // namespace
 
-  lblStatus->setText("Escaneando...");
-  QCoreApplication::processEvents();
-
-  QString errorMsg;
-  cv::Mat strip;
-  try {
-    strip = scanner.scan_strip(dpi, x_pos, 0.0, errorMsg);
-  } catch (...) {
-    errorMsg = "Error escaneo";
-  }
-
-  if (strip.empty()) {
-    QMessageBox::critical(this, "Error", errorMsg);
-    btnScanStrip1->setEnabled(true);
-    btnScanStrip2->setEnabled(true);
-    btnScanDual->setEnabled(true);
-    cmbDpi->setEnabled(true);
-    cmbFilmType->setEnabled(true);
-    return;
-  }
-
-  cv::bitwise_not(strip, strip);
-
-  double offset_Y_mm = 9.0;
-  double photo_H_mm = 36.0;
-  double gap_mm = 2.0;
-  double px_per_mm = (double)strip.cols / 24.0;
-
-  for (int i = 0; i < 6; ++i) {
-    double y_mm = offset_Y_mm + (i * (photo_H_mm + gap_mm));
-    int y_px = (int)(y_mm * px_per_mm);
-    int h_px = (int)(photo_H_mm * px_per_mm);
-
-    if (y_px + h_px <= strip.rows) {
-      cv::Rect roi(0, y_px, strip.cols, h_px);
-      processAndAddPhoto(strip(roi).clone(), stripNumber, i + 1, isColorNeg);
-    }
-  }
-
-  lblStatus->setText("Listo.");
-  btnScanStrip1->setEnabled(true);
-  btnScanStrip2->setEnabled(true);
-  btnScanDual->setEnabled(true);
-  btnSaveAuto->setEnabled(true);
-  btnSaveSelect->setEnabled(true);
-  cmbDpi->setEnabled(true);
-  cmbFilmType->setEnabled(true);
+void ScannerApp::updateScanDualLabel() {
+  int total = 2 * (rbHalfFrame->isChecked() ? kHalfFrame : kFullFrame).perStrip;
+  btnScanDual->setText(QString("🚀 ESCANEAR %1 FOTOS (Todo)").arg(total));
 }
 
-// --- ESCANEO DUAL (NUEVO) ---
-void ScannerApp::startScanDual() {
+void ScannerApp::setBusy(bool busy) {
+  btnScanStrip1->setEnabled(!busy);
+  btnScanStrip2->setEnabled(!busy);
+  btnScanDual->setEnabled(!busy);
+  cmbDpi->setEnabled(!busy);
+  cmbFilmType->setEnabled(!busy);
+  rbFullFrame->setEnabled(!busy);
+  rbHalfFrame->setEnabled(!busy);
+
+  bool canSave = !busy && tabWidget->count() > 0;
+  btnSaveAuto->setEnabled(canSave);
+  btnSaveSelect->setEnabled(canSave);
+}
+
+void ScannerApp::launchScan(int stripNumber, double x_mm, double width_mm) {
+  if (m_scanActive)
+    return;
+  m_scanActive = true;
+
   int dpi = cmbDpi->currentText().toInt();
-  bool isColorNeg = (cmbFilmType->currentIndex() == 1);
+  m_pendingStrip = stripNumber;
+  m_pendingColorNeg = (cmbFilmType->currentIndex() == 1);
+  m_pendingHalfFrame = rbHalfFrame->isChecked();
 
-  btnScanStrip1->setEnabled(false);
-  btnScanStrip2->setEnabled(false);
-  btnScanDual->setEnabled(false);
-  btnSaveAuto->setEnabled(false);
-  btnSaveSelect->setEnabled(false);
-  cmbDpi->setEnabled(false);
-  cmbFilmType->setEnabled(false);
-
-  lblStatus->setText("Escaneando SUPERFICIE COMPLETA (Tardará un poco)...");
-  lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
-  QCoreApplication::processEvents();
-
-  QString errorMsg;
-  cv::Mat bigImage;
-
-  try {
-    // Escanea 62mm de ancho desde la posición 2.5
-    bigImage = scanner.scan_strip(dpi, 2.5, 62.0, errorMsg);
-  } catch (const std::exception &e) {
-    errorMsg = e.what();
+  setBusy(true);
+  if (stripNumber == 0) {
+    lblStatus->setText("Escaneando SUPERFICIE COMPLETA (Tardará un poco)...");
+  } else {
+    lblStatus->setText(QString("Escaneando tira %1...").arg(stripNumber));
   }
+  lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
 
-  if (bigImage.empty()) {
-    QMessageBox::critical(this, "Error", errorMsg);
-    btnScanStrip1->setEnabled(true);
-    btnScanStrip2->setEnabled(true);
-    btnScanDual->setEnabled(true);
-    cmbDpi->setEnabled(true);
-    cmbFilmType->setEnabled(true);
+  // El escaneo (bloqueante) se hace en un hilo aparte para no congelar la UI
+  SaneScanner *sc = &scanner;
+  m_scanWatcher.setFuture(QtConcurrent::run([sc, dpi, x_mm, width_mm]() {
+    ScanResult r;
+    try {
+      r.image = sc->scan_strip(dpi, x_mm, width_mm, r.error);
+    } catch (const std::exception &e) {
+      r.image = cv::Mat();
+      r.error = QString("Error de escaneo: %1").arg(e.what());
+    } catch (...) {
+      r.image = cv::Mat();
+      r.error = "Error de escaneo desconocido.";
+    }
+    return r;
+  }));
+}
+
+void ScannerApp::startScan(int stripNumber) {
+  double x_pos = (stripNumber == 2) ? kStrip2X_mm : kStrip1X_mm;
+  launchScan(stripNumber, x_pos, kStripW_mm);
+}
+
+void ScannerApp::startScanDual() { launchScan(0, kStrip1X_mm, kDualW_mm); }
+
+int ScannerApp::sliceStrip(const cv::Mat &strip, int stripNum,
+                           double px_per_mm, bool isColorNeg,
+                           bool halfFrame) {
+  const FrameFormat &fmt = halfFrame ? kHalfFrame : kFullFrame;
+  int added = 0;
+  for (int i = 0; i < fmt.perStrip; ++i) {
+    double y_mm = kOffsetY_mm + (i * (fmt.photoH_mm + fmt.gap_mm));
+    int y_px = (int)(y_mm * px_per_mm);
+    int h_px = (int)(fmt.photoH_mm * px_per_mm);
+    if (y_px + h_px <= strip.rows) {
+      cv::Rect r(0, y_px, strip.cols, h_px);
+      int before = tabWidget->count();
+      processAndAddPhoto(strip(r).clone(), stripNum, i + 1, isColorNeg);
+      added += tabWidget->count() - before;
+    }
+  }
+  return added;
+}
+
+void ScannerApp::onScanFinished() {
+  // Ojo: el watcher también emite finished() al asignarle un QFuture vacío,
+  // y processEvents() más abajo podría reentrar aquí. Solo se atiende el
+  // primer finished() de cada escaneo lanzado.
+  if (!m_scanActive)
+    return;
+  m_scanActive = false;
+
+  ScanResult result = m_scanWatcher.result();
+  // Liberar la imagen guardada en el QFuture (puede ocupar >1 GB)
+  m_scanWatcher.setFuture(QFuture<ScanResult>());
+
+  if (result.image.empty()) {
+    lblStatus->setText("Error en el escaneo.");
+    lblStatus->setStyleSheet("color: red; font-weight: bold;");
+    setBusy(false);
+    QMessageBox::critical(this, "Error",
+                          result.error.isEmpty() ? "Error de escaneo."
+                                                 : result.error);
     return;
   }
 
   lblStatus->setText("Procesando...");
   QCoreApplication::processEvents();
 
-  cv::bitwise_not(bigImage, bigImage);
-  tabWidget->clear();
+  cv::Mat &img = result.image;
+  cv::bitwise_not(img, img);
 
-  double scan_W_total_mm = 62.0;
-  double px_per_mm = (double)bigImage.cols / scan_W_total_mm;
-
-  int x1_px = 0;                            // Tira 1 en 0mm
-  int x2_px = (int)(37.0 * px_per_mm);      // Tira 2 empieza a +37mm
-  int w_strip_px = (int)(24.0 * px_per_mm); // Ancho de tira 24mm
-
-  double offset_Y_mm = 9.0;
-  double photo_H_mm = 36.0;
-  double gap_mm = 2.0;
-
-  // Tira 1
-  if (x1_px + w_strip_px <= bigImage.cols) {
-    cv::Rect roi1(x1_px, 0, w_strip_px, bigImage.rows);
-    cv::Mat strip1 = bigImage(roi1);
-    for (int i = 0; i < 6; ++i) {
-      double y_mm = offset_Y_mm + (i * (photo_H_mm + gap_mm));
-      int y_px = (int)(y_mm * px_per_mm);
-      int h_px = (int)(photo_H_mm * px_per_mm);
-      if (y_px + h_px <= strip1.rows) {
-        cv::Rect r(0, y_px, strip1.cols, h_px);
-        processAndAddPhoto(strip1(r).clone(), 1, i + 1, isColorNeg);
+  int added = 0;
+  if (m_pendingStrip == 0) {
+    // Modo dual: una sola imagen con las dos tiras
+    clearTabs();
+    double px_per_mm = (double)img.cols / kDualW_mm;
+    int w_strip_px = (int)(kStripW_mm * px_per_mm);
+    int xs[2] = {0, (int)((kStrip2X_mm - kStrip1X_mm) * px_per_mm)};
+    for (int s = 0; s < 2; ++s) {
+      if (xs[s] + w_strip_px <= img.cols) {
+        cv::Mat strip = img(cv::Rect(xs[s], 0, w_strip_px, img.rows));
+        added += sliceStrip(strip, s + 1, px_per_mm, m_pendingColorNeg,
+                            m_pendingHalfFrame);
       }
     }
+  } else {
+    double px_per_mm = (double)img.cols / kStripW_mm;
+    added = sliceStrip(img, m_pendingStrip, px_per_mm, m_pendingColorNeg,
+                       m_pendingHalfFrame);
   }
 
-  // Tira 2
-  if (x2_px + w_strip_px <= bigImage.cols) {
-    cv::Rect roi2(x2_px, 0, w_strip_px, bigImage.rows);
-    cv::Mat strip2 = bigImage(roi2);
-    for (int i = 0; i < 6; ++i) {
-      double y_mm = offset_Y_mm + (i * (photo_H_mm + gap_mm));
-      int y_px = (int)(y_mm * px_per_mm);
-      int h_px = (int)(photo_H_mm * px_per_mm);
-      if (y_px + h_px <= strip2.rows) {
-        cv::Rect r(0, y_px, strip2.cols, h_px);
-        processAndAddPhoto(strip2(r).clone(), 2, i + 1, isColorNeg);
-      }
-    }
-  }
-
-  lblStatus->setText("12 Fotos listas.");
+  lblStatus->setText(QString("%1 fotos listas.").arg(added));
   lblStatus->setStyleSheet("color: green; font-weight: bold;");
-
-  btnScanStrip1->setEnabled(true);
-  btnScanStrip2->setEnabled(true);
-  btnScanDual->setEnabled(true);
-  btnSaveAuto->setEnabled(true);
-  btnSaveSelect->setEnabled(true);
-  cmbDpi->setEnabled(true);
-  cmbFilmType->setEnabled(true);
+  setBusy(false);
 }

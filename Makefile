@@ -7,7 +7,7 @@ TARGET = visor_v600
 
 # Compilador y Flags
 CXX = g++
-PKGS = Qt5Widgets Qt5Gui Qt5Core opencv4
+PKGS = Qt5Widgets Qt5Gui Qt5Concurrent Qt5Core opencv4
 CXXFLAGS = -fPIC -std=c++11 -Wall `pkg-config --cflags $(PKGS)`
 LDFLAGS = `pkg-config --libs $(PKGS)` -lsane
 

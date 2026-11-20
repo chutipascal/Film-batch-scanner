@@ -35,6 +35,10 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
     if (m_originalMat.channels() == 1) {
       cv::cvtColor(m_originalMat, m_originalMat, cv::COLOR_GRAY2BGR);
     }
+    // El procesado (LUT de gamma, vista previa) trabaja en 8 bits.
+    if (m_originalMat.depth() == CV_16U) {
+      m_originalMat.convertTo(m_originalMat, CV_8U, 1.0 / 257.0);
+    }
   }
 
   QVBoxLayout *layout = new QVBoxLayout(this);
