@@ -16,7 +16,7 @@
 #include <QtConcurrent/QtConcurrent>
 
 ScannerApp::ScannerApp() {
-  setWindowTitle("Visor de Negativos - Epson V600 (Ultimate Edition)");
+  setWindowTitle("Negative Viewer - Epson V600 (Ultimate Edition)");
   resize(1200, 950);
 
   // 1. CARGAR CONFIGURACIÓN AL INICIO
@@ -24,7 +24,7 @@ ScannerApp::ScannerApp() {
 
   QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
-  QLabel *lblTitle = new QLabel("Escaneo de Tira de Negativos (Producción)");
+  QLabel *lblTitle = new QLabel("Negative Strip Scanning (Production)");
   lblTitle->setStyleSheet(
       "font-size: 18px; font-weight: bold; margin-bottom: 10px; color: #333;");
   lblTitle->setAlignment(Qt::AlignCenter);
@@ -44,20 +44,20 @@ ScannerApp::ScannerApp() {
 
   scanLayout->addSpacing(15);
 
-  QLabel *lblFilm = new QLabel("Tipo:");
+  QLabel *lblFilm = new QLabel("Type:");
   lblFilm->setStyleSheet("font-weight: bold;");
   scanLayout->addWidget(lblFilm);
 
   cmbFilmType = new QComboBox();
-  cmbFilmType->addItem("Blanco y Negro");
-  cmbFilmType->addItem("Color (Negativo)");
+  cmbFilmType->addItem("Black & White");
+  cmbFilmType->addItem("Color (Negative)");
   cmbFilmType->setMinimumWidth(140);
   scanLayout->addWidget(cmbFilmType);
 
   scanLayout->addSpacing(15);
 
   // Formato de fotograma: completo (24x36) o medio (18x24, cámaras PEN)
-  QLabel *lblFrame = new QLabel("Formato:");
+  QLabel *lblFrame = new QLabel("Format:");
   lblFrame->setStyleSheet("font-weight: bold;");
   scanLayout->addWidget(lblFrame);
 
@@ -72,11 +72,11 @@ ScannerApp::ScannerApp() {
   scanLayout->addSpacing(20);
 
   // Botones Individuales
-  btnScanStrip1 = new QPushButton("Tira 1");
+  btnScanStrip1 = new QPushButton("Strip 1");
   connect(btnScanStrip1, &QPushButton::clicked, [this]() { startScan(1); });
   scanLayout->addWidget(btnScanStrip1);
 
-  btnScanStrip2 = new QPushButton("Tira 2");
+  btnScanStrip2 = new QPushButton("Strip 2");
   connect(btnScanStrip2, &QPushButton::clicked, [this]() { startScan(2); });
   scanLayout->addWidget(btnScanStrip2);
 
@@ -112,8 +112,8 @@ ScannerApp::ScannerApp() {
   // --- BARRA INFERIOR (GUARDADO) ---
   QHBoxLayout *saveLayout = new QHBoxLayout();
 
-  btnSaveAuto = new QPushButton("GUARDAR TODO (Auto)");
-  btnSaveAuto->setToolTip("Guarda en: " + m_currentSaveDir);
+  btnSaveAuto = new QPushButton("SAVE ALL (Auto)");
+  btnSaveAuto->setToolTip("Saves to: " + m_currentSaveDir);
   btnSaveAuto->setStyleSheet(
       "background-color: #4CAF50; color: white; font-weight: bold; padding: "
       "10px; border-radius: 5px;");
@@ -121,8 +121,8 @@ ScannerApp::ScannerApp() {
   btnSaveAuto->setEnabled(false);
   saveLayout->addWidget(btnSaveAuto);
 
-  btnSaveSelect = new QPushButton("GUARDAR TODO EN...");
-  btnSaveSelect->setToolTip("Elige carpeta y la establece como predeterminada");
+  btnSaveSelect = new QPushButton("SAVE ALL TO...");
+  btnSaveSelect->setToolTip("Choose a folder and set it as the default");
   btnSaveSelect->setStyleSheet(
       "background-color: #009688; color: white; font-weight: bold; padding: "
       "10px; border-radius: 5px;");
@@ -133,7 +133,7 @@ ScannerApp::ScannerApp() {
 
   mainLayout->addLayout(saveLayout);
 
-  lblStatus = new QLabel("Estado: Listo");
+  lblStatus = new QLabel("Status: Ready");
   lblStatus->setAlignment(Qt::AlignCenter);
   lblStatus->setStyleSheet("font-size: 12px; margin-top: 5px;");
   mainLayout->addWidget(lblStatus);
@@ -153,8 +153,8 @@ ScannerApp::ScannerApp() {
 void ScannerApp::closeEvent(QCloseEvent *event) {
   // El hilo de escaneo usa 'scanner'; no se puede destruir a mitad de lectura.
   if (m_scanActive) {
-    QMessageBox::information(this, "Escaneo en curso",
-                             "Espera a que termine el escaneo antes de salir.");
+    QMessageBox::information(this, "Scan in progress",
+                             "Wait for the scan to finish before quitting.");
     event->ignore();
     return;
   }
@@ -259,9 +259,9 @@ void ScannerApp::saveSinglePhoto() {
     return;
 
   QString suggestedName = senderEditor->getFileName();
-  QString filter = "Imágenes JPEG (*.jpg)";
+  QString filter = "JPEG images (*.jpg)";
   QString fileName = QFileDialog::getSaveFileName(
-      this, "Guardar Foto", QDir(m_currentSaveDir).filePath(suggestedName),
+      this, "Save Photo", QDir(m_currentSaveDir).filePath(suggestedName),
       filter);
 
   if (fileName.isEmpty())
@@ -272,7 +272,7 @@ void ScannerApp::saveSinglePhoto() {
     try {
       cv::imwrite(fileName.toStdString(), img);
     } catch (...) {
-      QMessageBox::critical(this, "Error", "Error al guardar.");
+      QMessageBox::critical(this, "Error", "Error while saving.");
     }
   }
 }
@@ -281,12 +281,12 @@ void ScannerApp::saveAllAuto() { performBatchSave(m_currentSaveDir); }
 
 void ScannerApp::saveAllSelectDir() {
   QString dir = QFileDialog::getExistingDirectory(
-      this, "Seleccionar Carpeta", m_currentSaveDir,
+      this, "Select Folder", m_currentSaveDir,
       QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
   if (!dir.isEmpty()) {
     m_currentSaveDir = dir;
     saveConfig();
-    btnSaveAuto->setToolTip("Guarda en: " + m_currentSaveDir);
+    btnSaveAuto->setToolTip("Saves to: " + m_currentSaveDir);
     performBatchSave(m_currentSaveDir);
   }
 }
@@ -301,11 +301,11 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
   bool limitReached = false;
   getNextFileName(dir, limitReached);
   if (limitReached) {
-    if (QMessageBox::question(this, "Límite", "Crear carpeta nueva?",
+    if (QMessageBox::question(this, "Limit", "Numbering limit reached. Create a new folder?",
                               QMessageBox::Yes | QMessageBox::No) ==
         QMessageBox::Yes) {
       QString newFolderName =
-          "Archivados_" +
+          "Archived_" +
           QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
       if (dir.mkdir(newFolderName))
         dir.cd(newFolderName);
@@ -329,8 +329,8 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
     }
   }
   QMessageBox::information(
-      this, "Hecho",
-      QString("Guardadas %1 fotos en:\n%2").arg(count).arg(dir.absolutePath()));
+      this, "Done",
+      QString("Saved %1 photos to:\n%2").arg(count).arg(dir.absolutePath()));
 }
 
 // --- HELPER DE PROCESADO ---
@@ -377,8 +377,8 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
     cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX, CV_8U);
   }
 
-  QString fileName = QString("Foto_%1-%2.jpg").arg(stripNum).arg(photoNum);
-  QString infoText = QString("TIRA %1 - FOTO %2  |  %3 x %4 px")
+  QString fileName = QString("Photo_%1-%2.jpg").arg(stripNum).arg(photoNum);
+  QString infoText = QString("STRIP %1 - PHOTO %2  |  %3 x %4 px")
                          .arg(stripNum)
                          .arg(photoNum)
                          .arg(photo.cols)
@@ -415,7 +415,7 @@ const FrameFormat kHalfFrame = {18.0, 1.0, 12};
 
 void ScannerApp::updateScanDualLabel() {
   int total = 2 * (rbHalfFrame->isChecked() ? kHalfFrame : kFullFrame).perStrip;
-  btnScanDual->setText(QString("🚀 ESCANEAR %1 FOTOS (Todo)").arg(total));
+  btnScanDual->setText(QString("🚀 SCAN %1 PHOTOS (All)").arg(total));
 }
 
 void ScannerApp::setBusy(bool busy) {
@@ -444,9 +444,9 @@ void ScannerApp::launchScan(int stripNumber, double x_mm, double width_mm) {
 
   setBusy(true);
   if (stripNumber == 0) {
-    lblStatus->setText("Escaneando SUPERFICIE COMPLETA (Tardará un poco)...");
+    lblStatus->setText("Scanning FULL AREA (this will take a while)...");
   } else {
-    lblStatus->setText(QString("Escaneando tira %1...").arg(stripNumber));
+    lblStatus->setText(QString("Scanning strip %1...").arg(stripNumber));
   }
   lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
 
@@ -458,10 +458,10 @@ void ScannerApp::launchScan(int stripNumber, double x_mm, double width_mm) {
       r.image = sc->scan_strip(dpi, x_mm, width_mm, r.error);
     } catch (const std::exception &e) {
       r.image = cv::Mat();
-      r.error = QString("Error de escaneo: %1").arg(e.what());
+      r.error = QString("Scan error: %1").arg(e.what());
     } catch (...) {
       r.image = cv::Mat();
-      r.error = "Error de escaneo desconocido.";
+      r.error = "Unknown scan error.";
     }
     return r;
   }));
@@ -506,16 +506,16 @@ void ScannerApp::onScanFinished() {
   m_scanWatcher.setFuture(QFuture<ScanResult>());
 
   if (result.image.empty()) {
-    lblStatus->setText("Error en el escaneo.");
+    lblStatus->setText("Scan failed.");
     lblStatus->setStyleSheet("color: red; font-weight: bold;");
     setBusy(false);
     QMessageBox::critical(this, "Error",
-                          result.error.isEmpty() ? "Error de escaneo."
+                          result.error.isEmpty() ? "Scan error."
                                                  : result.error);
     return;
   }
 
-  lblStatus->setText("Procesando...");
+  lblStatus->setText("Processing...");
   QCoreApplication::processEvents();
 
   cv::Mat &img = result.image;
@@ -541,7 +541,7 @@ void ScannerApp::onScanFinished() {
                        m_pendingHalfFrame);
   }
 
-  lblStatus->setText(QString("%1 fotos listas.").arg(added));
+  lblStatus->setText(QString("%1 photos ready.").arg(added));
   lblStatus->setStyleSheet("color: green; font-weight: bold;");
   setBusy(false);
 }

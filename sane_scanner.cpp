@@ -63,7 +63,7 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
   const SANE_Device **device_list;
   if (sane_get_devices(&device_list, SANE_FALSE) != SANE_STATUS_GOOD ||
       !device_list[0]) {
-    errorMsg = "No se encontraron escáneres.";
+    errorMsg = "No scanners found.";
     return cv::Mat();
   }
 
@@ -81,13 +81,13 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
   else if (epson2 != -1)
     index = epson2;
   else {
-    errorMsg = "No se encontró driver Epson compatible.";
+    errorMsg = "No compatible Epson driver found.";
     return cv::Mat();
   }
 
   SANE_Handle handle;
   if (sane_open(device_list[index]->name, &handle) != SANE_STATUS_GOOD) {
-    errorMsg = "Error al abrir el dispositivo.";
+    errorMsg = "Failed to open the device.";
     return cv::Mat();
   }
 
@@ -124,7 +124,7 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
 
   if (sane_start(handle) != SANE_STATUS_GOOD) {
     sane_close(handle);
-    errorMsg = "Error al iniciar el motor (sane_start).";
+    errorMsg = "Failed to start the scan (sane_start).";
     return cv::Mat();
   }
 
@@ -132,7 +132,7 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
   if (sane_get_parameters(handle, &params) != SANE_STATUS_GOOD) {
     sane_cancel(handle);
     sane_close(handle);
-    errorMsg = "No se pudieron leer los parámetros del escaneo.";
+    errorMsg = "Could not read the scan parameters.";
     return cv::Mat();
   }
 
@@ -149,7 +149,7 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
       params.pixels_per_line <= 0 || params.bytes_per_line <= 0) {
     sane_cancel(handle);
     sane_close(handle);
-    errorMsg = QString("Formato de escaneo no soportado (formato %1, %2 bits).")
+    errorMsg = QString("Unsupported scan format (format %1, %2 bits).")
                    .arg(params.format)
                    .arg(params.depth);
     return cv::Mat();
@@ -162,7 +162,7 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
   if (lineBytes < pixelBytes) {
     sane_cancel(handle);
     sane_close(handle);
-    errorMsg = "Parámetros de escaneo inconsistentes (bytes_per_line).";
+    errorMsg = "Inconsistent scan parameters (bytes_per_line).";
     return cv::Mat();
   }
 
@@ -211,12 +211,12 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
   sane_close(handle);
 
   if (status != SANE_STATUS_EOF) {
-    errorMsg = QString("Error durante la lectura: %1")
+    errorMsg = QString("Read error: %1")
                    .arg(sane_strstatus(status));
     return cv::Mat();
   }
   if (img.rows == 0 || (params.lines > 0 && img.rows < params.lines)) {
-    errorMsg = QString("Lectura incompleta (%1 de %2 líneas).")
+    errorMsg = QString("Incomplete read (%1 of %2 lines).")
                    .arg(img.rows)
                    .arg(params.lines);
     return cv::Mat();

@@ -11,9 +11,9 @@ and lets you adjust and save each photo as JPEG.
 ### Scanning
 - Talks directly to the scanner through **SANE** (uses the `epkowa` driver or,
   if not available, `epsonscan2`), with the transparency unit (TPU).
-- **Tira 1** / **Tira 2** (Strip 1 / Strip 2): scans only one of the two
-  strips in the film holder.
-- **Scan all**: scans both strips in a single pass and splits them.
+- **Strip 1** / **Strip 2**: scans only one of the two strips in the film
+  holder.
+- **SCAN ... PHOTOS (All)**: scans both strips in a single pass and splits them.
 - Selectable resolution: 600, 1200, 2400 or 4800 DPI.
 - Film type: **Black & White** or **Color (negative)**.
 - Frame format:
@@ -41,13 +41,13 @@ Each frame opens in its own tab with its own "digital development" controls:
 - Tabs can be closed to discard unwanted photos.
 
 ### Saving
-- **GUARDAR TODO (Auto)** (Save all): saves all open photos to the default
+- **SAVE ALL (Auto)**: saves all open photos to the default
   folder.
-- **GUARDAR TODO EN...** (Save all to...): lets you pick a folder, which
+- **SAVE ALL TO...**: lets you pick a folder, which
   becomes the new default.
 - Photos are numbered sequentially as `SCN000001.jpg`, `SCN000002.jpg`, ...
   continuing from the highest number already in the folder. If `SCN999999`
-  is reached, it offers to create an `Archivados_<date>` subfolder.
+  is reached, it offers to create an `Archived_<date>` subfolder.
 
 ### Persistent settings
 The application remembers between sessions, in the `~/.bscanner` file:
@@ -120,12 +120,9 @@ install -Dm755 visor_v600 ~/.local/bin/visor_v600
 
 1. Place the negative strips in the V600 film holder (positions 1 and 2).
 2. Choose DPI, film type and format (full / half frame).
-3. Press **Tira 1**, **Tira 2** or **ESCANEAR ... FOTOS (Todo)** (scan all).
+3. Press **Strip 1**, **Strip 2** or **SCAN ... PHOTOS (All)**.
 4. Adjust each photo in its tab if needed and close the ones you don't want.
-5. Press **GUARDAR TODO (Auto)** or **GUARDAR TODO EN...**.
-
-> Note: the user interface is in Spanish; button names are shown as they
-> appear in the application.
+5. Press **SAVE ALL (Auto)** or **SAVE ALL TO...**.
 
 ## Code structure
 

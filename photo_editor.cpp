@@ -53,7 +53,7 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
   layout->addWidget(scroll, 1);
 
   // 2. Controles
-  QGroupBox *controlPanel = new QGroupBox("Revelado Digital");
+  QGroupBox *controlPanel = new QGroupBox("Digital Development");
   controlPanel->setStyleSheet("QGroupBox { border: 1px solid gray; "
                               "border-radius: 5px; margin-top: 5px; }");
   controlPanel->setMaximumHeight(380);
@@ -64,7 +64,7 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
 
   // Brillo
   QHBoxLayout *r1 = new QHBoxLayout();
-  r1->addWidget(new QLabel("Brillo:"));
+  r1->addWidget(new QLabel("Brightness:"));
   m_sliderBrightness = new QSlider(Qt::Horizontal);
   m_sliderBrightness->setRange(-100, 100);
   m_sliderBrightness->setValue(0);
@@ -75,7 +75,7 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
 
   // Contraste
   QHBoxLayout *r2 = new QHBoxLayout();
-  r2->addWidget(new QLabel("Contraste:"));
+  r2->addWidget(new QLabel("Contrast:"));
   m_sliderContrast = new QSlider(Qt::Horizontal);
   m_sliderContrast->setRange(1, 300);
   m_sliderContrast->setValue(100);
@@ -97,7 +97,7 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
 
   // Rojo
   QHBoxLayout *r4 = new QHBoxLayout();
-  r4->addWidget(new QLabel("Rojo (Tint):"));
+  r4->addWidget(new QLabel("Red (Tint):"));
   m_sliderRed = new QSlider(Qt::Horizontal);
   m_sliderRed->setRange(50, 150);
   m_sliderRed->setValue(100);
@@ -108,7 +108,7 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
 
   // Azul
   QHBoxLayout *r5 = new QHBoxLayout();
-  r5->addWidget(new QLabel("Azul (Temp):"));
+  r5->addWidget(new QLabel("Blue (Temp):"));
   m_sliderBlue = new QSlider(Qt::Horizontal);
   m_sliderBlue->setRange(50, 150);
   m_sliderBlue->setValue(100);
@@ -119,13 +119,13 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
 
   // Botones
   QHBoxLayout *tools = new QHBoxLayout();
-  m_btnRotate = new QPushButton("Rotar");
-  m_btnFlip = new QPushButton("Espejo");
+  m_btnRotate = new QPushButton("Rotate");
+  m_btnFlip = new QPushButton("Mirror");
   tools->addWidget(m_btnRotate);
   tools->addWidget(m_btnFlip);
   panelLayout->addLayout(tools);
 
-  m_btnSave = new QPushButton("Guardar: " + m_fileName);
+  m_btnSave = new QPushButton("Save: " + m_fileName);
   m_btnSave->setStyleSheet(
       "background-color: #FF9800; color: white; padding: 5px;");
   panelLayout->addWidget(m_btnSave);
