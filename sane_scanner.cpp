@@ -42,19 +42,19 @@ SANE_Status SaneScanner::set_fix(SANE_Handle handle, const std::string &opt,
                              &fixed, 0);
 }
 
-void SaneScanner::set_resolution(SANE_Handle handle, int dpi) {
+SANE_Status SaneScanner::set_resolution(SANE_Handle handle, int dpi) {
   std::string opt = "resolution";
   if (option_map.find(opt) == option_map.end())
     opt = "x-resolution";
   if (option_map.find(opt) == option_map.end())
-    return;
+    return SANE_STATUS_UNSUPPORTED;
 
   // Respetar el tipo real de la opción (INT o FIXED según el backend)
   int idx = option_map[opt];
   const SANE_Option_Descriptor *desc = sane_get_option_descriptor(handle, idx);
   SANE_Word val = (desc && desc->type == SANE_TYPE_FIXED) ? SANE_FIX((double)dpi)
                                                          : (SANE_Word)dpi;
-  sane_control_option(handle, idx, SANE_ACTION_SET_VALUE, &val, 0);
+  return sane_control_option(handle, idx, SANE_ACTION_SET_VALUE, &val, 0);
 }
 
 // Nota: se ejecuta en un hilo de trabajo; no debe tocar la UI.
@@ -67,16 +67,22 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
     return cv::Mat();
   }
 
-  int index = -1, epkowa = -1, epson2 = -1;
+  // Prioridad: epv600 (fork de epkowa para la V600) > epkowa > epsonscan2.
+  // epsonscan2 no ofrece la unidad de transparencias en la V600.
+  int index = -1, epv600 = -1, epkowa = -1, epson2 = -1;
   for (int i = 0; device_list[i]; ++i) {
     std::string name = device_list[i]->name;
-    if (name.find("epkowa") != std::string::npos)
+    if (name.rfind("epv600:", 0) == 0)
+      epv600 = i;
+    else if (name.find("epkowa") != std::string::npos)
       epkowa = i;
     else if (name.find("epsonscan2") != std::string::npos)
       epson2 = i;
   }
 
-  if (epkowa != -1)
+  if (epv600 != -1)
+    index = epv600;
+  else if (epkowa != -1)
     index = epkowa;
   else if (epson2 != -1)
     index = epson2;
@@ -94,12 +100,23 @@ cv::Mat SaneScanner::scan_strip(int dpi, double x_mm, double width_mm,
   map_options(handle);
 
   // Configuración Hardware
-  if (set_str(handle, "source", "Transparency Unit") != SANE_STATUS_GOOD)
-    set_str(handle, "source", "TPU");
+  if (set_str(handle, "source", "Transparency Unit") != SANE_STATUS_GOOD &&
+      set_str(handle, "source", "TPU") != SANE_STATUS_GOOD) {
+    sane_close(handle);
+    errorMsg = QString("Could not select the transparency unit on %1.")
+                   .arg(device_list[index]->name);
+    return cv::Mat();
+  }
 
   set_str(handle, "scan-area", "Manual");
   set_str(handle, "mode", "Color");
-  set_resolution(handle, dpi);
+  if (set_resolution(handle, dpi) != SANE_STATUS_GOOD) {
+    sane_close(handle);
+    errorMsg = QString("Resolution of %1 dpi not supported by %2.")
+                   .arg(dpi)
+                   .arg(device_list[index]->name);
+    return cv::Mat();
+  }
 
   // --- GEOMETRÍA ---
   double X = x_mm;

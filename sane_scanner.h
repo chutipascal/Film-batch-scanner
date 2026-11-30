@@ -23,7 +23,7 @@ private:
   SANE_Status set_str(SANE_Handle handle, const std::string &opt,
                       const std::string &val);
   SANE_Status set_fix(SANE_Handle handle, const std::string &opt, double val);
-  void set_resolution(SANE_Handle handle, int dpi);
+  SANE_Status set_resolution(SANE_Handle handle, int dpi);
 };
 
 #endif

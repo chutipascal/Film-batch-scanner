@@ -38,7 +38,8 @@ ScannerApp::ScannerApp() {
   scanLayout->addWidget(lblDpi);
 
   cmbDpi = new QComboBox();
-  cmbDpi->addItems({"600", "1200", "2400", "4800"});
+  // Resoluciones que admite el backend epv600 con la unidad de transparencias
+  cmbDpi->addItems({"400", "800", "1600", "3200"});
   cmbDpi->setMinimumWidth(80);
   scanLayout->addWidget(cmbDpi);
 

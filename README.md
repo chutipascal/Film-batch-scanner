@@ -9,12 +9,15 @@ and lets you adjust and save each photo as JPEG.
 ## Features
 
 ### Scanning
-- Talks directly to the scanner through **SANE** (uses the `epkowa` driver or,
-  if not available, `epsonscan2`), with the transparency unit (TPU).
+- Talks directly to the scanner through **SANE** with the transparency unit
+  (TPU). Backend priority: `epv600` (V600 fork of epkowa) > `epkowa` >
+  `epsonscan2`. If the transparency unit or the resolution cannot be set, the
+  scan stops with an error instead of scanning the flatbed.
 - **Strip 1** / **Strip 2**: scans only one of the two strips in the film
   holder.
 - **SCAN ... PHOTOS (All)**: scans both strips in a single pass and splits them.
-- Selectable resolution: 600, 1200, 2400 or 4800 DPI.
+- Selectable resolution: 400, 800, 1600 or 3200 DPI (the values the V600
+  backend accepts with the transparency unit).
 - Film type: **Black & White** or **Color (negative)**.
 - Frame format:
   - **Full frame (24x36)**: 6 photos per strip (12 in total).
@@ -67,8 +70,10 @@ frame=full
 - Qt 5 (Widgets, Gui, Core, Concurrent).
 - OpenCV 4.
 - C++11 compiler (g++) and `make`.
-- Epson SANE driver for the V600: **Image Scan! / iscan (`epkowa`)** or
-  **Epson Scan 2 (`epsonscan2`)**, available from Epson's support website.
+- SANE driver for the V600 with transparency unit support: **`sane-epv600`**
+  (recommended) or **Image Scan! / iscan (`epkowa`)** with the GT-X820 plugin.
+  **Epson Scan 2 (`epsonscan2`)** does not expose the transparency unit on the
+  V600, so it cannot be used to scan film.
 
 ## Installing dependencies
 
@@ -80,8 +85,8 @@ sudo apt install build-essential pkg-config \
     libopencv-dev libsane-dev sane-utils
 ```
 
-Also install the Epson driver (`epsonscan2` package, or `iscan` with the V600
-plugin) and check that the scanner is detected:
+Also install the scanner driver (`sane-epv600`, or `iscan` with the
+`iscan-plugin-gt-x820` plugin) and check that the scanner is detected:
 
 ```bash
 scanimage -L

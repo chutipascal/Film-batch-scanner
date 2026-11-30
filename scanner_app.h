@@ -56,7 +56,7 @@ private:
                           bool isColorNeg);
 
   QString m_currentSaveDir;
-  QString m_cfgDpi = "600"; // valores leídos de ~/.bscanner
+  QString m_cfgDpi = "800"; // valores leídos de ~/.bscanner
   int m_cfgFilmType = 0;
   bool m_cfgHalfFrame = false;
   SaneScanner scanner;
