@@ -1,5 +1,9 @@
 #include "scanner_app.h"
+#include "dust_removal.h"
+#include "film_frames.h"
 #include "photo_editor.h"
+#include <map>
+#include <unistd.h>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -10,13 +14,15 @@
 #include <QButtonGroup>
 #include <QMessageBox>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrent>
 
 ScannerApp::ScannerApp() {
-  setWindowTitle("Negative Viewer - Epson V600 (Ultimate Edition)");
+  setWindowTitle("Film Scanner - Epson V600");
   resize(1200, 950);
 
   // 1. CARGAR CONFIGURACIÓN AL INICIO
@@ -24,7 +30,7 @@ ScannerApp::ScannerApp() {
 
   QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
-  QLabel *lblTitle = new QLabel("Negative Strip Scanning (Production)");
+  QLabel *lblTitle = new QLabel("Film Scanning: Negative Strips and Slides");
   lblTitle->setStyleSheet(
       "font-size: 18px; font-weight: bold; margin-bottom: 10px; color: #333;");
   lblTitle->setAlignment(Qt::AlignCenter);
@@ -37,9 +43,8 @@ ScannerApp::ScannerApp() {
   lblDpi->setStyleSheet("font-weight: bold;");
   scanLayout->addWidget(lblDpi);
 
+  // Se rellena con lo que ofrece el driver (fillDpiCombo)
   cmbDpi = new QComboBox();
-  // Resoluciones que admite el backend epv600 con la unidad de transparencias
-  cmbDpi->addItems({"400", "800", "1600", "3200"});
   cmbDpi->setMinimumWidth(80);
   scanLayout->addWidget(cmbDpi);
 
@@ -50,9 +55,11 @@ ScannerApp::ScannerApp() {
   scanLayout->addWidget(lblFilm);
 
   cmbFilmType = new QComboBox();
-  cmbFilmType->addItem("Black & White");
-  cmbFilmType->addItem("Color (Negative)");
-  cmbFilmType->setMinimumWidth(140);
+  // El orden coincide con FilmKind
+  cmbFilmType->addItem("Black & White (negative)");
+  cmbFilmType->addItem("Color (negative)");
+  cmbFilmType->addItem("Color slide (positive)");
+  cmbFilmType->setMinimumWidth(180);
   scanLayout->addWidget(cmbFilmType);
 
   scanLayout->addSpacing(15);
@@ -92,19 +99,74 @@ ScannerApp::ScannerApp() {
 
   mainLayout->addLayout(scanLayout);
 
-  // Restaurar la última resolución y tipo de película usados
-  int dpiIdx = cmbDpi->findText(m_cfgDpi);
-  if (dpiIdx >= 0)
-    cmbDpi->setCurrentIndex(dpiIdx);
+  // --- OPCIONES (se ponen en gris si no se pueden usar) ---
+  QHBoxLayout *optLayout = new QHBoxLayout();
+  QLabel *lblOpts = new QLabel("Options:");
+  lblOpts->setStyleSheet("font-weight: bold;");
+  optLayout->addWidget(lblOpts);
+
+  chk16Bit = new QCheckBox("16-bit color");
+  optLayout->addWidget(chk16Bit);
+  optLayout->addSpacing(15);
+
+  chkDust = new QCheckBox("Remove dust");
+  optLayout->addWidget(chkDust);
+  optLayout->addSpacing(15);
+
+  chkDetect = new QCheckBox("Auto-detect frames");
+  optLayout->addWidget(chkDetect);
+  optLayout->addStretch();
+
+  lblDevice = new QLabel();
+  lblDevice->setStyleSheet("color: gray;");
+  optLayout->addWidget(lblDevice);
+
+  btnDetect = new QPushButton("Detect scanner");
+  btnDetect->setToolTip(
+      "Ask the driver again which resolutions and bit depths it offers");
+  connect(btnDetect, &QPushButton::clicked, this, &ScannerApp::startDetect);
+  optLayout->addWidget(btnDetect);
+
+  mainLayout->addLayout(optLayout);
+
+  // Restaurar la última configuración usada
+  fillDpiCombo();
   if (m_cfgFilmType >= 0 && m_cfgFilmType < cmbFilmType->count())
     cmbFilmType->setCurrentIndex(m_cfgFilmType);
   (m_cfgHalfFrame ? rbHalfFrame : rbFullFrame)->setChecked(true);
   updateScanDualLabel();
   // Guardar en cuanto el usuario los cambie
   connect(cmbDpi, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-          [this]() { saveConfig(); });
+          [this]() {
+            m_cfgDpi = cmbDpi->currentText();
+            updateOptionStates();
+            saveConfig();
+          });
+  connect(chk16Bit, &QCheckBox::toggled, this, [this](bool on) {
+    if (chk16Bit->isEnabled()) {
+      m_want16Bit = on;
+      updateOptionStates(); // cambia el tamaño del escaneo
+      saveConfig();
+    }
+  });
+  connect(chkDust, &QCheckBox::toggled, this, [this](bool on) {
+    if (chkDust->isEnabled()) {
+      m_wantDust = on;
+      saveConfig();
+    }
+  });
+  connect(chkDetect, &QCheckBox::toggled, this, [this](bool on) {
+    if (chkDetect->isEnabled()) {
+      m_wantDetect = on;
+      saveConfig();
+    }
+  });
   connect(cmbFilmType, QOverload<int>::of(&QComboBox::currentIndexChanged),
-          this, [this]() { saveConfig(); });
+          this, [this]() {
+            updateScanDualLabel();
+            updateOptionStates();
+            saveConfig();
+          });
   connect(rbHalfFrame, &QRadioButton::toggled, this, [this]() {
     updateScanDualLabel();
     saveConfig();
@@ -149,11 +211,17 @@ ScannerApp::ScannerApp() {
 
   connect(&m_scanWatcher, &QFutureWatcher<ScanResult>::finished, this,
           &ScannerApp::onScanFinished);
+  connect(&m_detectWatcher, &QFutureWatcher<DetectResult>::finished, this,
+          &ScannerApp::onDetectFinished);
+
+  updateOptionStates();
+  // Preguntar al driver qué ofrece, ya con la ventana en pantalla
+  QTimer::singleShot(0, this, &ScannerApp::startDetect);
 }
 
 void ScannerApp::closeEvent(QCloseEvent *event) {
   // El hilo de escaneo usa 'scanner'; no se puede destruir a mitad de lectura.
-  if (m_scanActive) {
+  if (m_scanActive || m_detectActive) {
     QMessageBox::information(this, "Scan in progress",
                              "Wait for the scan to finish before quitting.");
     event->ignore();
@@ -165,7 +233,8 @@ void ScannerApp::closeEvent(QCloseEvent *event) {
 // --- GESTIÓN DE CONFIGURACIÓN ---
 // Formato de ~/.bscanner:
 //   línea 1: carpeta de destino (compatible con versiones anteriores)
-//   resto:   clave=valor  (dpi=1200, film=0|1, frame=full|half)
+//   resto:   clave=valor  (dpi=1200, film=0|1|2, frame=full|half,
+//            depth=8|16, dust=0|1, detect=0|1)
 void ScannerApp::loadConfig() {
   m_currentSaveDir =
       QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
@@ -192,6 +261,12 @@ void ScannerApp::loadConfig() {
       m_cfgFilmType = val.toInt();
     else if (key == "frame")
       m_cfgHalfFrame = (val == "half");
+    else if (key == "depth")
+      m_want16Bit = (val == "16");
+    else if (key == "dust")
+      m_wantDust = (val == "1");
+    else if (key == "detect")
+      m_wantDetect = (val != "0");
   }
 }
 
@@ -200,9 +275,12 @@ void ScannerApp::saveConfig() {
   if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
     QTextStream out(&file);
     out << m_currentSaveDir << "\n";
-    out << "dpi=" << cmbDpi->currentText() << "\n";
+    out << "dpi=" << m_cfgDpi << "\n";
     out << "film=" << cmbFilmType->currentIndex() << "\n";
     out << "frame=" << (rbHalfFrame->isChecked() ? "half" : "full") << "\n";
+    out << "depth=" << (m_want16Bit ? 16 : 8) << "\n";
+    out << "dust=" << (m_wantDust ? 1 : 0) << "\n";
+    out << "detect=" << (m_wantDetect ? 1 : 0) << "\n";
   }
 }
 
@@ -334,73 +412,17 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
       QString("Saved %1 photos to:\n%2").arg(count).arg(dir.absolutePath()));
 }
 
-// --- HELPER DE PROCESADO ---
-void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
-                                    bool isColorNeg) {
-  if (photo.empty() || photo.cols < 50 || photo.rows < 50)
-    return;
-
-  // Recorte de Seguridad (Overscan del 4%)
-  int marginX = photo.cols * 0.04;
-  int marginY = photo.rows * 0.04;
-  cv::Rect safeRoi(marginX, marginY, photo.cols - 2 * marginX,
-                   photo.rows - 2 * marginY);
-
-  photo = photo(safeRoi).clone();
-
-  // Aseguramos que siempre tenga 3 canales para evitar crashes
-  if (photo.channels() == 1) {
-    cv::cvtColor(photo, photo, cv::COLOR_GRAY2BGR);
-  }
-
-  cv::rotate(photo, photo, cv::ROTATE_90_CLOCKWISE);
-
-  if (isColorNeg) {
-    // --- PROCESADO COLOR ---
-    std::vector<cv::Mat> channels;
-    cv::split(photo, channels);
-    if (channels.size() >= 3) {
-      for (int c = 0; c < 3; c++) {
-        // Salida siempre en 8 bits (aunque el escaneo sea de 16)
-        cv::normalize(channels[c], channels[c], 0, 255, cv::NORM_MINMAX,
-                      CV_8U);
-      }
-      cv::merge(channels, photo);
-    }
-  } else {
-    // --- PROCESADO BLANCO Y NEGRO ---
-    // 1. Desaturación Total: Convertimos a gris real
-    cv::cvtColor(photo, photo, cv::COLOR_BGR2GRAY);
-    // 2. Lo devolvemos a BGR (3 canales) para que la UI no se vuelva loca
-    cv::cvtColor(photo, photo, cv::COLOR_GRAY2BGR);
-
-    // 3. Normalizamos el contraste (ahora sobre un gris puro)
-    cv::normalize(photo, photo, 0, 255, cv::NORM_MINMAX, CV_8U);
-  }
-
-  QString fileName = QString("Photo_%1-%2.jpg").arg(stripNum).arg(photoNum);
-  QString infoText = QString("STRIP %1 - PHOTO %2  |  %3 x %4 px")
-                         .arg(stripNum)
-                         .arg(photoNum)
-                         .arg(photo.cols)
-                         .arg(photo.rows);
-
-  PhotoEditor *editor = new PhotoEditor(photo, infoText, fileName);
-  connect(editor, &PhotoEditor::saveRequested, this,
-          &ScannerApp::saveSinglePhoto);
-  tabWidget->addTab(editor, QString("%1-%2").arg(stripNum).arg(photoNum));
-}
-// --- ESCANEO ---
-
-// Geometría del portanegativos de la V600 (mm)
+// --- GEOMETRÍA Y TIPOS DE PELÍCULA ---
 namespace {
-const double kStrip1X_mm = 2.5;    // Posición X de la tira 1
-const double kStrip2X_mm = 39.5;   // Posición X de la tira 2
-const double kStripW_mm = 24.0;    // Ancho de una tira
-const double kDualW_mm = 62.0;     // Ancho escaneado en modo "todo"
-const double kOffsetY_mm = 9.0;    // Inicio del primer fotograma
+// Portanegativos de la V600 (mm)
+const double kStrip1X_mm = 2.5;   // Posición X de la tira 1
+const double kStrip2X_mm = 39.5;  // Posición X de la tira 2
+const double kStripW_mm = 24.0;   // Ancho de una tira
+const double kDualW_mm = 62.0;    // Ancho escaneado en modo "todo"
+const double kStripH_mm = 240.0;  // Largo escaneado de una tira
+const double kOffsetY_mm = 9.0;   // Inicio del primer fotograma
 
-// Geometría de los fotogramas a lo largo de la tira
+// Geometría de los fotogramas a lo largo de la tira (si no se detectan)
 struct FrameFormat {
   double photoH_mm; // Largo del fotograma en el sentido de la tira
   double gap_mm;    // Separación entre fotogramas
@@ -412,86 +434,350 @@ const FrameFormat kFullFrame = {36.0, 2.0, 6};
 // que en full frame) -> 12 por tira. Termina en 9 + 11*19 + 18 = 236 mm,
 // dentro de los 240 mm que se escanean.
 const FrameFormat kHalfFrame = {18.0, 1.0, 12};
+
+// Índices del selector de tipo de película
+enum FilmKind { kBwNegative = 0, kColorNegative = 1, kColorSlide = 2 };
+
+// Bytes que ocupa en memoria un escaneo de w_mm x h_mm
+double scanBytes(double w_mm, double h_mm, int dpi, int depth) {
+  double w = w_mm / 25.4 * dpi, h = h_mm / 25.4 * dpi;
+  return w * h * 3 * (depth / 8);
+}
+
+// Memoria máxima para la imagen escaneada: un tercio de la RAM, porque al
+// procesarla se necesita otra copia para los fotogramas, más las de trabajo.
+double scanMemoryLimit() {
+  long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
+  if (pages <= 0 || page <= 0)
+    return 4e9;
+  return (double)pages * page / 3.0;
+}
+
+QString gb(double bytes) { return QString::number(bytes / 1e9, 'f', 1) + " GB"; }
 } // namespace
 
+// --- PROCESADO DE UN FOTOGRAMA ---
+void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
+                                    int kind, bool dust, double dpi,
+                                    bool overscan) {
+  if (photo.empty() || photo.cols < 50 || photo.rows < 50)
+    return;
+
+  // Recorte de seguridad (4%) solo con posiciones fijas: los fotogramas
+  // detectados ya vienen recortados al borde de la imagen
+  if (overscan) {
+    int marginX = photo.cols * 0.04;
+    int marginY = photo.rows * 0.04;
+    photo = photo(cv::Rect(marginX, marginY, photo.cols - 2 * marginX,
+                           photo.rows - 2 * marginY))
+                .clone();
+  }
+
+  // Aseguramos que siempre tenga 3 canales para evitar crashes
+  if (photo.channels() == 1)
+    cv::cvtColor(photo, photo, cv::COLOR_GRAY2BGR);
+
+  // Todo el procesado en coma flotante 0..1 (sin perder los 16 bits)
+  cv::Mat f;
+  photo.convertTo(f, CV_32F,
+                  photo.depth() == CV_16U ? 1.0 / 65535.0 : 1.0 / 255.0);
+  photo.release();
+
+  // Polvo: antes de los niveles, que recortan los extremos donde está. En un
+  // negativo invertido es más claro que la película; en una diapositiva,
+  // más oscuro.
+  if (dust)
+    f = removeDust(f, dpi, kind != kColorSlide);
+
+  if (kind == kBwNegative) {
+    // Blanco y negro: gris puro y niveles sobre el gris
+    cv::Mat gray;
+    cv::cvtColor(f, gray, cv::COLOR_BGR2GRAY);
+    gray = autoLevels(gray, false);
+    cv::cvtColor(gray, f, cv::COLOR_GRAY2BGR);
+  } else {
+    // Negativo color: niveles por canal (quita la dominante que queda tras
+    // invertir). Diapositiva: los mismos límites en los tres canales para
+    // conservar su color.
+    f = autoLevels(f, kind == kColorNegative);
+  }
+
+  cv::rotate(f, f, cv::ROTATE_90_CLOCKWISE);
+  f.convertTo(photo, CV_8U, 255.0);
+
+  QString fileName, infoText, tabName;
+  if (kind == kColorSlide) {
+    fileName = QString("Slide_%1.jpg").arg(photoNum);
+    infoText = QString("SLIDE %1").arg(photoNum);
+    tabName = QString("S%1").arg(photoNum);
+  } else {
+    fileName = QString("Photo_%1-%2.jpg").arg(stripNum).arg(photoNum);
+    infoText = QString("STRIP %1 - PHOTO %2").arg(stripNum).arg(photoNum);
+    tabName = QString("%1-%2").arg(stripNum).arg(photoNum);
+  }
+  infoText += QString("  |  %1 x %2 px").arg(photo.cols).arg(photo.rows);
+
+  PhotoEditor *editor = new PhotoEditor(photo, infoText, fileName);
+  connect(editor, &PhotoEditor::saveRequested, this,
+          &ScannerApp::saveSinglePhoto);
+  tabWidget->addTab(editor, tabName);
+}
+
+// --- ESCANEO ---
 void ScannerApp::updateScanDualLabel() {
+  if (cmbFilmType->currentIndex() == kColorSlide) {
+    btnScanDual->setText("🚀 SCAN SLIDES (whole holder)");
+    return;
+  }
   int total = 2 * (rbHalfFrame->isChecked() ? kHalfFrame : kFullFrame).perStrip;
   btnScanDual->setText(QString("🚀 SCAN %1 PHOTOS (All)").arg(total));
 }
 
+// --- OPCIONES DISPONIBLES ---
+int ScannerApp::currentDepth() const {
+  return (chk16Bit->isEnabled() && chk16Bit->isChecked()) ? 16 : 8;
+}
+
+void ScannerApp::fillDpiCombo() {
+  QSignalBlocker block(cmbDpi);
+  cmbDpi->clear();
+  for (int r : m_caps.resolutions)
+    cmbDpi->addItem(QString::number(r));
+
+  // La resolución guardada, o la más cercana si el driver no la ofrece
+  int want = m_cfgDpi.toInt(), best = 0;
+  for (int i = 1; i < (int)m_caps.resolutions.size(); ++i)
+    if (std::abs(m_caps.resolutions[i] - want) <
+        std::abs(m_caps.resolutions[best] - want))
+      best = i;
+  cmbDpi->setCurrentIndex(best);
+}
+
+void ScannerApp::updateOptionStates() {
+  if (m_busy)
+    return; // setBusy(false) volverá a llamar
+  int dpi = cmbDpi->currentText().toInt();
+  bool slides = cmbFilmType->currentIndex() == kColorSlide;
+  double limit = scanMemoryLimit();
+
+  // Tamaño del escaneo más pequeño posible con este tipo de película
+  double minW = slides ? m_caps.tpuWidthMm : kStripW_mm;
+  double minH = slides ? m_caps.tpuHeightMm : kStripH_mm;
+
+  // 16 bits: que el driver lo ofrezca a esta resolución y que el escaneo
+  // más pequeño quepa en memoria
+  QString why16;
+  if (!m_caps.hasDepth(dpi, 16))
+    why16 = QString("The driver does not offer 16-bit color at %1 dpi.").arg(dpi);
+  else if (scanBytes(minW, minH, dpi, 16) > limit)
+    why16 = QString("A 16-bit %1 at %2 dpi needs %3, more than the %4 "
+                    "available for scanning.")
+                .arg(slides ? "slide holder scan" : "strip")
+                .arg(dpi)
+                .arg(gb(scanBytes(minW, minH, dpi, 16)))
+                .arg(gb(limit));
+  {
+    QSignalBlocker block(chk16Bit);
+    chk16Bit->setEnabled(why16.isEmpty());
+    chk16Bit->setChecked(why16.isEmpty() && m_want16Bit);
+    chk16Bit->setToolTip(why16.isEmpty()
+                             ? "Scan with 16 bits per channel: smoother "
+                               "tones when the levels are stretched "
+                               "(output is still 8-bit JPEG)."
+                             : why16);
+  }
+
+  // Polvo: a baja resolución las motas no se distinguen del detalle
+  QString whyDust;
+  if (dpi < kMinDustDpi)
+    whyDust = QString("Dust removal needs at least %1 dpi (best from 1600 dpi).")
+                  .arg(kMinDustDpi);
+  {
+    QSignalBlocker block(chkDust);
+    chkDust->setEnabled(whyDust.isEmpty());
+    chkDust->setChecked(whyDust.isEmpty() && m_wantDust);
+    chkDust->setToolTip(
+        whyDust.isEmpty()
+            ? "Remove dust specks from each photo (heuristic: only specks "
+              "brighter (negatives) / darker (slides) than anything the film "
+              "can produce; faint dust and scratches stay). Slower."
+            : whyDust);
+  }
+
+  // Detección de fotogramas: siempre en diapositivas (no hay posiciones fijas)
+  {
+    QSignalBlocker block(chkDetect);
+    chkDetect->setEnabled(!slides);
+    chkDetect->setChecked(slides || m_wantDetect);
+    chkDetect->setToolTip(
+        slides ? "Slides are always detected: there are no fixed positions."
+               : "Find each frame in the scan and crop it to the picture. "
+                 "Unchecked, or if nothing is found, fixed positions are used.");
+  }
+
+  // Formato de fotograma: solo para tiras de negativos
+  rbFullFrame->setEnabled(!slides);
+  rbHalfFrame->setEnabled(!slides);
+  QString whyFrame = slides ? "Not used with slides." : "";
+  rbFullFrame->setToolTip(whyFrame);
+  rbHalfFrame->setToolTip(whyFrame);
+
+  // Botones de escaneo: que tengan sentido y que la imagen quepa en memoria
+  int depth = currentDepth();
+  struct {
+    QPushButton *btn;
+    double w, h;
+    QString tip;
+    bool usable;
+  } scans[] = {
+      {btnScanStrip1, kStripW_mm, kStripH_mm, "Scan strip 1 only", !slides},
+      {btnScanStrip2, kStripW_mm, kStripH_mm, "Scan strip 2 only", !slides},
+      {btnScanDual, slides ? m_caps.tpuWidthMm : kDualW_mm,
+       slides ? m_caps.tpuHeightMm : kStripH_mm,
+       slides ? "Scan the whole slide holder" : "Scan both strips in one pass",
+       true}};
+  for (auto &s : scans) {
+    if (!s.usable) {
+      s.btn->setEnabled(false);
+      s.btn->setToolTip("Not used with slides: the whole holder is scanned.");
+      continue;
+    }
+    double need = scanBytes(s.w, s.h, dpi, depth);
+    bool fits = need <= limit;
+    s.btn->setEnabled(fits);
+    s.btn->setToolTip(fits ? QString("%1 (%2 in memory)").arg(s.tip).arg(gb(need))
+                           : QString("Too large: %1 at %2 dpi, %3-bit needs "
+                                     "%4 (limit %5). Lower the resolution or "
+                                     "use 8-bit.")
+                                 .arg(s.tip)
+                                 .arg(dpi)
+                                 .arg(depth)
+                                 .arg(gb(need))
+                                 .arg(gb(limit)));
+  }
+}
+
 void ScannerApp::setBusy(bool busy) {
+  m_busy = busy;
   btnScanStrip1->setEnabled(!busy);
   btnScanStrip2->setEnabled(!busy);
   btnScanDual->setEnabled(!busy);
+  btnDetect->setEnabled(!busy);
   cmbDpi->setEnabled(!busy);
   cmbFilmType->setEnabled(!busy);
   rbFullFrame->setEnabled(!busy);
   rbHalfFrame->setEnabled(!busy);
+  if (busy) {
+    chk16Bit->setEnabled(false);
+    chkDust->setEnabled(false);
+    chkDetect->setEnabled(false);
+  } else {
+    updateOptionStates();
+  }
 
   bool canSave = !busy && tabWidget->count() > 0;
   btnSaveAuto->setEnabled(canSave);
   btnSaveSelect->setEnabled(canSave);
 }
 
-void ScannerApp::launchScan(int stripNumber, double x_mm, double width_mm) {
-  if (m_scanActive)
+// --- DETECCIÓN DEL ESCÁNER ---
+void ScannerApp::startDetect() {
+  if (m_scanActive || m_detectActive)
     return;
-  m_scanActive = true;
-
-  int dpi = cmbDpi->currentText().toInt();
-  m_pendingStrip = stripNumber;
-  m_pendingColorNeg = (cmbFilmType->currentIndex() == 1);
-  m_pendingHalfFrame = rbHalfFrame->isChecked();
-
+  m_detectActive = true;
   setBusy(true);
-  if (stripNumber == 0) {
-    lblStatus->setText("Scanning FULL AREA (this will take a while)...");
-  } else {
-    lblStatus->setText(QString("Scanning strip %1...").arg(stripNumber));
-  }
+  lblStatus->setText("Detecting scanner and its options...");
   lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
 
-  // El escaneo (bloqueante) se hace en un hilo aparte para no congelar la UI
   SaneScanner *sc = &scanner;
-  m_scanWatcher.setFuture(QtConcurrent::run([sc, dpi, x_mm, width_mm]() {
-    ScanResult r;
+  m_detectWatcher.setFuture(QtConcurrent::run([sc]() {
+    DetectResult r;
     try {
-      r.image = sc->scan_strip(dpi, x_mm, width_mm, r.error);
-    } catch (const std::exception &e) {
-      r.image = cv::Mat();
-      r.error = QString("Scan error: %1").arg(e.what());
+      r.caps = sc->query_caps(r.error);
     } catch (...) {
-      r.image = cv::Mat();
-      r.error = "Unknown scan error.";
+      r.error = "Unknown error while detecting the scanner.";
     }
     return r;
   }));
 }
 
-void ScannerApp::startScan(int stripNumber) {
-  double x_pos = (stripNumber == 2) ? kStrip2X_mm : kStrip1X_mm;
-  launchScan(stripNumber, x_pos, kStripW_mm);
+void ScannerApp::onDetectFinished() {
+  if (!m_detectActive)
+    return;
+  m_detectActive = false;
+  DetectResult r = m_detectWatcher.result();
+  m_detectWatcher.setFuture(QFuture<DetectResult>());
+
+  if (r.caps.detected) {
+    m_caps = r.caps;
+    lblDevice->setText(m_caps.device);
+    lblStatus->setText("Status: Ready");
+    lblStatus->setStyleSheet("");
+  } else {
+    // Sin escáner: opciones por defecto; el error saldrá al escanear
+    m_caps = ScanCaps::defaults();
+    lblDevice->setText("No scanner detected (default options)");
+    lblStatus->setText("Scanner not detected: " + r.error);
+    lblStatus->setStyleSheet("color: #E65100; font-weight: bold;");
+  }
+  fillDpiCombo();
+  setBusy(false);
 }
 
-void ScannerApp::startScanDual() { launchScan(0, kStrip1X_mm, kDualW_mm); }
+void ScannerApp::launchScan(int stripNumber, double x_mm, double y_mm,
+                            double width_mm, double height_mm) {
+  if (m_scanActive || m_detectActive)
+    return;
+  m_scanActive = true;
 
-int ScannerApp::sliceStrip(const cv::Mat &strip, int stripNum,
-                           double px_per_mm, bool isColorNeg,
-                           bool halfFrame) {
-  const FrameFormat &fmt = halfFrame ? kHalfFrame : kFullFrame;
-  int added = 0;
-  for (int i = 0; i < fmt.perStrip; ++i) {
-    double y_mm = kOffsetY_mm + (i * (fmt.photoH_mm + fmt.gap_mm));
-    int y_px = (int)(y_mm * px_per_mm);
-    int h_px = (int)(fmt.photoH_mm * px_per_mm);
-    if (y_px + h_px <= strip.rows) {
-      cv::Rect r(0, y_px, strip.cols, h_px);
-      int before = tabWidget->count();
-      processAndAddPhoto(strip(r).clone(), stripNum, i + 1, isColorNeg);
-      added += tabWidget->count() - before;
-    }
-  }
-  return added;
+  int dpi = cmbDpi->currentText().toInt();
+  int depth = currentDepth();
+  m_pendingStrip = stripNumber;
+  m_pendingKind = cmbFilmType->currentIndex();
+  m_pendingHalfFrame = rbHalfFrame->isChecked();
+  m_pendingDust = chkDust->isEnabled() && chkDust->isChecked();
+  m_pendingDetect = chkDetect->isChecked();
+  m_pendingWidthMm = width_mm;
+  bool negative = m_pendingKind != kColorSlide;
+
+  setBusy(true);
+  if (!negative)
+    lblStatus->setText("Scanning the SLIDE HOLDER (this will take a while)...");
+  else if (stripNumber == 0)
+    lblStatus->setText("Scanning FULL AREA (this will take a while)...");
+  else
+    lblStatus->setText(QString("Scanning strip %1...").arg(stripNumber));
+  lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
+
+  // El escaneo (bloqueante) se hace en un hilo aparte para no congelar la UI
+  SaneScanner *sc = &scanner;
+  m_scanWatcher.setFuture(QtConcurrent::run(
+      [sc, dpi, depth, negative, x_mm, y_mm, width_mm, height_mm]() {
+        ScanResult r;
+        try {
+          r.image = sc->scan_area(dpi, depth, negative, x_mm, y_mm, width_mm,
+                                  height_mm, r.invertedByDriver, r.error);
+        } catch (const std::exception &e) {
+          r.image = cv::Mat();
+          r.error = QString("Scan error: %1").arg(e.what());
+        } catch (...) {
+          r.image = cv::Mat();
+          r.error = "Unknown scan error.";
+        }
+        return r;
+      }));
+}
+
+void ScannerApp::startScan(int stripNumber) {
+  double x_pos = (stripNumber == 2) ? kStrip2X_mm : kStrip1X_mm;
+  launchScan(stripNumber, x_pos, 0, kStripW_mm, kStripH_mm);
+}
+
+void ScannerApp::startScanDual() {
+  if (cmbFilmType->currentIndex() == kColorSlide)
+    launchScan(0, 0, 0, m_caps.tpuWidthMm, m_caps.tpuHeightMm);
+  else
+    launchScan(0, kStrip1X_mm, 0, kDualW_mm, kStripH_mm);
 }
 
 void ScannerApp::onScanFinished() {
@@ -516,33 +802,106 @@ void ScannerApp::onScanFinished() {
     return;
   }
 
-  lblStatus->setText("Processing...");
+  lblStatus->setText("Finding frames...");
   QCoreApplication::processEvents();
 
   cv::Mat &img = result.image;
-  cv::bitwise_not(img, img);
+  bool slides = m_pendingKind == kColorSlide;
+  // epv600 (--film-type "Negative Film") ya entrega el positivo, sin la
+  // máscara naranja. Con otros drivers hay que invertir aquí.
+  if (!slides && !result.invertedByDriver)
+    cv::bitwise_not(img, img);
 
-  int added = 0;
-  if (m_pendingStrip == 0) {
-    // Modo dual: una sola imagen con las dos tiras
-    clearTabs();
-    double px_per_mm = (double)img.cols / kDualW_mm;
-    int w_strip_px = (int)(kStripW_mm * px_per_mm);
-    int xs[2] = {0, (int)((kStrip2X_mm - kStrip1X_mm) * px_per_mm)};
-    for (int s = 0; s < 2; ++s) {
-      if (xs[s] + w_strip_px <= img.cols) {
-        cv::Mat strip = img(cv::Rect(xs[s], 0, w_strip_px, img.rows));
-        added += sliceStrip(strip, s + 1, px_per_mm, m_pendingColorNeg,
-                            m_pendingHalfFrame);
+  const double pxPerMm = (double)img.cols / m_pendingWidthMm;
+  const double dpi = pxPerMm * 25.4;
+
+  struct Job {
+    cv::Rect rect;
+    int strip;
+    bool overscan;
+  };
+  std::vector<Job> jobs;
+  QString note;
+
+  // 1) Detección (como film-frames.py): portanegativos blanco en negativos
+  // invertidos, negro en diapositivas
+  if (m_pendingDetect) {
+    double minFrame = (!slides && m_pendingHalfFrame) ? 12.0 : 20.0;
+    for (const DetectedFrame &d : detectFrames(img, dpi, !slides, minFrame)) {
+      int strip;
+      if (slides)
+        strip = 0;
+      else if (m_pendingStrip != 0)
+        strip = m_pendingStrip;
+      else {
+        // Por la posición: entre las dos tiras está la frontera
+        double cx = (d.rect.x + d.rect.width / 2.0) / pxPerMm;
+        strip = cx < (kStrip2X_mm - kStrip1X_mm + kStripW_mm) / 2 ? 1 : 2;
       }
+      jobs.push_back({d.rect, strip, false});
     }
-  } else {
-    double px_per_mm = (double)img.cols / kStripW_mm;
-    added = sliceStrip(img, m_pendingStrip, px_per_mm, m_pendingColorNeg,
-                       m_pendingHalfFrame);
+    if (jobs.empty() && !slides)
+      note = " Frames not detected: fixed positions used.";
   }
 
-  lblStatus->setText(QString("%1 photos ready.").arg(added));
-  lblStatus->setStyleSheet("color: green; font-weight: bold;");
+  // 2) Posiciones fijas del portanegativos (solo tiras de negativos)
+  if (jobs.empty() && !slides) {
+    const FrameFormat &fmt = m_pendingHalfFrame ? kHalfFrame : kFullFrame;
+    int wpx = (int)(kStripW_mm * pxPerMm);
+    std::vector<std::pair<int, int>> strips; // x en px, número de tira
+    if (m_pendingStrip == 0)
+      strips = {{0, 1}, {(int)((kStrip2X_mm - kStrip1X_mm) * pxPerMm), 2}};
+    else
+      strips = {{0, m_pendingStrip}};
+    for (auto &st : strips) {
+      if (st.first + wpx > img.cols)
+        continue;
+      for (int i = 0; i < fmt.perStrip; ++i) {
+        int y = (int)((kOffsetY_mm + i * (fmt.photoH_mm + fmt.gap_mm)) * pxPerMm);
+        int h = (int)(fmt.photoH_mm * pxPerMm);
+        if (y + h <= img.rows)
+          jobs.push_back({cv::Rect(st.first, y, wpx, h), st.second, true});
+      }
+    }
+  }
+
+  if (jobs.empty()) {
+    lblStatus->setText(slides ? "No slides found." : "No photos found.");
+    lblStatus->setStyleSheet("color: red; font-weight: bold;");
+    setBusy(false);
+    QMessageBox::warning(this, "Nothing found",
+                         slides ? "No slides were found in the scan. Is the "
+                                  "slide holder in place and the slides "
+                                  "inserted?"
+                                : "No photos were found in the scan.");
+    return;
+  }
+
+  // Escaneo del portanegativos entero (ambas tiras o diapositivas): sustituye
+  // a lo anterior. Una tira suelta se añade.
+  if (m_pendingStrip == 0)
+    clearTabs();
+
+  std::map<int, int> counters;
+  int added = 0;
+  for (size_t i = 0; i < jobs.size(); ++i) {
+    lblStatus->setText(QString("Processing photo %1 of %2%3...")
+                           .arg(i + 1)
+                           .arg(jobs.size())
+                           .arg(m_pendingDust ? " (removing dust)" : ""));
+    QCoreApplication::processEvents();
+    int num = ++counters[jobs[i].strip];
+    int before = tabWidget->count();
+    processAndAddPhoto(img(jobs[i].rect).clone(), jobs[i].strip, num,
+                       m_pendingKind, m_pendingDust, dpi, jobs[i].overscan);
+    added += tabWidget->count() - before;
+  }
+
+  lblStatus->setText(QString("%1 %2 ready.%3")
+                         .arg(added)
+                         .arg(slides ? "slides" : "photos")
+                         .arg(note));
+  lblStatus->setStyleSheet(note.isEmpty() ? "color: green; font-weight: bold;"
+                                          : "color: #E65100; font-weight: bold;");
   setBusy(false);
 }

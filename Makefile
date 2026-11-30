@@ -12,7 +12,7 @@ CXXFLAGS = -fPIC -std=c++11 -Wall `pkg-config --cflags $(PKGS)`
 LDFLAGS = `pkg-config --libs $(PKGS)` -lsane
 
 # Archivos Fuente
-SOURCES = main.cpp scanner_app.cpp photo_editor.cpp sane_scanner.cpp
+SOURCES = main.cpp scanner_app.cpp photo_editor.cpp sane_scanner.cpp dust_removal.cpp film_frames.cpp
 
 # Headers que tienen Q_OBJECT (Necesitan MOC)
 HEADERS_MOC = scanner_app.h photo_editor.h
