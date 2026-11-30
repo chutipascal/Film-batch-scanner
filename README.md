@@ -83,6 +83,9 @@ becomes available again.
     keeps its colours.
   - **Black & White**: converted to pure grey, then levelled.
 - 90° rotation so the photo ends up in landscape orientation.
+- **Negatives**: also flipped vertically, because the V600 delivers them
+  mirrored and upside down; after this, text in the photo reads correctly.
+  Slides are not flipped.
 
 ### Per-photo editor
 Each frame opens in its own tab (`1-3` = strip 1, photo 3; `S2` = slide 2)
