@@ -503,11 +503,6 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
   }
 
   cv::rotate(f, f, cv::ROTATE_90_CLOCKWISE);
-  // Los negativos salen de la V600 en espejo y boca abajo (comprobado con
-  // texto en un escaneo real): tras el giro, un volteo vertical deja la
-  // foto derecha y legible. Las diapositivas no se tocan (sin comprobar).
-  if (kind != kColorSlide)
-    cv::flip(f, f, 0);
   f.convertTo(photo, CV_8U, 255.0);
 
   QString fileName, infoText, tabName;
