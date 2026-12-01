@@ -91,8 +91,9 @@ def call_app(cmd, args=None, timeout=TIMEOUT_DEFAULT):
 
 PHOTO_REF = {
     "description": "Photo to use: its tab name as shown in the app "
-                   "(e.g. '1-3' = strip 1, photo 3; 'S2' = slide 2) or its "
-                   "0-based index from list_photos.",
+                   "(e.g. '1-3' = strip 1, photo 3; 'S2' = slide 2; "
+                   "'M1 6x7' = 120 frame 1) or its 0-based index from "
+                   "list_photos.",
     "anyOf": [{"type": "string"}, {"type": "integer", "minimum": 0}],
 }
 MAX_SIZE = {
@@ -136,10 +137,17 @@ TOOLS = [
                 "dpi": {"type": "integer",
                         "description": "One of the resolutions the driver "
                                        "offers (see get_status)."},
-                "frame": {"type": "string", "enum": ["full", "half"],
-                          "description": "35 mm frame format: full frame "
-                                         "24x36 or half frame 18x24. Not "
-                                         "used with slides."},
+                "frame": {"type": "string",
+                          "enum": ["full", "half", "medium"],
+                          "description": "full = 35 mm 24x36, half = 35 mm "
+                                         "18x24 (full/half not used with "
+                                         "mounted slides), medium = 120 film "
+                                         "in the medium format holder: each "
+                                         "frame is detected and its format "
+                                         "(6x4.5, 6x6, 6x7, 6x8, 6x9) "
+                                         "recognised. With film_type "
+                                         "color_slide + medium: 120 slide "
+                                         "film."},
                 "depth16": {"type": "boolean",
                             "description": "Scan with 16 bits per channel."},
                 "dust": {"type": "boolean",
@@ -158,11 +166,12 @@ TOOLS = [
         "name": "scan",
         "description": "Scan with the current settings, exactly like the "
                        "buttons in the app, and wait until the photos are "
-                       "ready. 'all' scans both negative strips (or the "
-                       "whole slide holder when film_type is color_slide) "
-                       "and replaces the open photos; strip1/strip2 add to "
-                       "them. Can take several minutes at high resolution. "
-                       "Returns the list of photos.",
+                       "ready. 'all' scans both 35 mm negative strips, or the "
+                       "whole holder for mounted slides (film_type "
+                       "color_slide) and for 120 film (frame medium), and "
+                       "replaces the open photos; strip1/strip2 (35 mm "
+                       "strips only) add to them. Can take several minutes "
+                       "at high resolution. Returns the list of photos.",
         "inputSchema": {
             "type": "object",
             "properties": {

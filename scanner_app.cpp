@@ -64,18 +64,22 @@ ScannerApp::ScannerApp() {
 
   scanLayout->addSpacing(15);
 
-  // Formato de fotograma: completo (24x36) o medio (18x24, cámaras PEN)
+  // Formato: 35 mm completo (24x36) o medio (18x24, cámaras PEN), o
+  // formato medio 120 (6x4.5, 6x6, 6x7, 6x9; se detecta cada fotograma)
   QLabel *lblFrame = new QLabel("Format:");
   lblFrame->setStyleSheet("font-weight: bold;");
   scanLayout->addWidget(lblFrame);
 
   rbFullFrame = new QRadioButton("Full frame (24x36)");
   rbHalfFrame = new QRadioButton("Half frame (18x24)");
+  rbMedium = new QRadioButton("120 medium (auto)");
   QButtonGroup *frameGroup = new QButtonGroup(this);
   frameGroup->addButton(rbFullFrame);
   frameGroup->addButton(rbHalfFrame);
+  frameGroup->addButton(rbMedium);
   scanLayout->addWidget(rbFullFrame);
   scanLayout->addWidget(rbHalfFrame);
+  scanLayout->addWidget(rbMedium);
 
   scanLayout->addSpacing(20);
 
@@ -133,7 +137,8 @@ ScannerApp::ScannerApp() {
   fillDpiCombo();
   if (m_cfgFilmType >= 0 && m_cfgFilmType < cmbFilmType->count())
     cmbFilmType->setCurrentIndex(m_cfgFilmType);
-  (m_cfgHalfFrame ? rbHalfFrame : rbFullFrame)->setChecked(true);
+  (m_cfgFrame == 2 ? rbMedium : m_cfgFrame == 1 ? rbHalfFrame : rbFullFrame)
+      ->setChecked(true);
   updateScanDualLabel();
   // Guardar en cuanto el usuario los cambie
   connect(cmbDpi, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -167,10 +172,12 @@ ScannerApp::ScannerApp() {
             updateOptionStates();
             saveConfig();
           });
-  connect(rbHalfFrame, &QRadioButton::toggled, this, [this]() {
-    updateScanDualLabel();
-    saveConfig();
-  });
+  for (QRadioButton *rb : {rbHalfFrame, rbMedium})
+    connect(rb, &QRadioButton::toggled, this, [this]() {
+      updateScanDualLabel();
+      updateOptionStates();
+      saveConfig();
+    });
 
   // --- BARRA INFERIOR (GUARDADO) ---
   QHBoxLayout *saveLayout = new QHBoxLayout();
@@ -273,7 +280,7 @@ void ScannerApp::loadConfig() {
     else if (key == "film")
       m_cfgFilmType = val.toInt();
     else if (key == "frame")
-      m_cfgHalfFrame = (val == "half");
+      m_cfgFrame = (val == "medium") ? 2 : (val == "half") ? 1 : 0;
     else if (key == "depth")
       m_want16Bit = (val == "16");
     else if (key == "dust")
@@ -290,7 +297,11 @@ void ScannerApp::saveConfig() {
     out << m_currentSaveDir << "\n";
     out << "dpi=" << m_cfgDpi << "\n";
     out << "film=" << cmbFilmType->currentIndex() << "\n";
-    out << "frame=" << (rbHalfFrame->isChecked() ? "half" : "full") << "\n";
+    out << "frame="
+        << (rbMedium->isChecked()      ? "medium"
+            : rbHalfFrame->isChecked() ? "half"
+                                       : "full")
+        << "\n";
     out << "depth=" << (m_want16Bit ? 16 : 8) << "\n";
     out << "dust=" << (m_wantDust ? 1 : 0) << "\n";
     out << "detect=" << (m_wantDetect ? 1 : 0) << "\n";
@@ -475,6 +486,27 @@ const FrameFormat kHalfFrame = {18.0, 1.0, 12};
 // Índices del selector de tipo de película
 enum FilmKind { kBwNegative = 0, kColorNegative = 1, kColorSlide = 2 };
 
+// Formato de un fotograma de 120 por su largo a lo largo de la película
+// (el ancho siempre es ~56 mm). Largos nominales; varían algo según la
+// cámara. Si no se parece a ninguno: "120".
+QString mediumFormatName(double lengthMm) {
+  struct {
+    const char *name;
+    double mm;
+  } formats[] = {{"6x4.5", 41.5}, {"6x6", 56.0}, {"6x7", 69.5},
+                 {"6x8", 76.0},   {"6x9", 84.0}};
+  const char *best = "120";
+  double bestDiff = 6.0; // tolerancia
+  for (auto &f : formats) {
+    double d = std::fabs(lengthMm - f.mm);
+    if (d < bestDiff) {
+      bestDiff = d;
+      best = f.name;
+    }
+  }
+  return best;
+}
+
 // Bytes que ocupa en memoria un escaneo de w_mm x h_mm
 double scanBytes(double w_mm, double h_mm, int dpi, int depth) {
   double w = w_mm / 25.4 * dpi, h = h_mm / 25.4 * dpi;
@@ -496,7 +528,8 @@ QString gb(double bytes) { return QString::number(bytes / 1e9, 'f', 1) + " GB"; 
 // --- PROCESADO DE UN FOTOGRAMA ---
 void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
                                     int kind, bool dust, double dpi,
-                                    bool overscan) {
+                                    bool overscan,
+                                    const QString &mediumFormat) {
   if (photo.empty() || photo.cols < 50 || photo.rows < 50)
     return;
 
@@ -539,11 +572,19 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
     f = autoLevels(f, kind == kColorNegative);
   }
 
-  cv::rotate(f, f, cv::ROTATE_90_CLOCKWISE);
+  // 35 mm: el lado largo va a lo largo de la tira, girar para dejarla en
+  // horizontal. 120: solo si está en vertical (6x7, 6x9); el 6x4.5 ya está
+  // en horizontal y el 6x6 es cuadrado.
+  if (mediumFormat.isEmpty() || f.rows > f.cols)
+    cv::rotate(f, f, cv::ROTATE_90_CLOCKWISE);
   f.convertTo(photo, CV_8U, 255.0);
 
   QString fileName, infoText, tabName;
-  if (kind == kColorSlide) {
+  if (!mediumFormat.isEmpty()) {
+    fileName = QString("120_%1_%2.jpg").arg(photoNum).arg(mediumFormat);
+    infoText = QString("120 FRAME %1 (%2)").arg(photoNum).arg(mediumFormat);
+    tabName = QString("M%1 %2").arg(photoNum).arg(mediumFormat);
+  } else if (kind == kColorSlide) {
     fileName = QString("Slide_%1.jpg").arg(photoNum);
     infoText = QString("SLIDE %1").arg(photoNum);
     tabName = QString("S%1").arg(photoNum);
@@ -561,7 +602,15 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
 }
 
 // --- ESCANEO ---
+bool ScannerApp::wholeHolder() const {
+  return cmbFilmType->currentIndex() == kColorSlide || rbMedium->isChecked();
+}
+
 void ScannerApp::updateScanDualLabel() {
+  if (rbMedium->isChecked()) {
+    btnScanDual->setText("🚀 SCAN 120 FILM (whole holder)");
+    return;
+  }
   if (cmbFilmType->currentIndex() == kColorSlide) {
     btnScanDual->setText("🚀 SCAN SLIDES (whole holder)");
     return;
@@ -595,11 +644,13 @@ void ScannerApp::updateOptionStates() {
     return; // setBusy(false) volverá a llamar
   int dpi = cmbDpi->currentText().toInt();
   bool slides = cmbFilmType->currentIndex() == kColorSlide;
+  bool medium = rbMedium->isChecked();
+  bool whole = slides || medium; // se escanea el portanegativos entero
   double limit = scanMemoryLimit();
 
-  // Tamaño del escaneo más pequeño posible con este tipo de película
-  double minW = slides ? m_caps.tpuWidthMm : kStripW_mm;
-  double minH = slides ? m_caps.tpuHeightMm : kStripH_mm;
+  // Tamaño del escaneo más pequeño posible con esta configuración
+  double minW = whole ? m_caps.tpuWidthMm : kStripW_mm;
+  double minH = whole ? m_caps.tpuHeightMm : kStripH_mm;
 
   // 16 bits: que el driver lo ofrezca a esta resolución y que el escaneo
   // más pequeño quepa en memoria
@@ -609,7 +660,7 @@ void ScannerApp::updateOptionStates() {
   else if (scanBytes(minW, minH, dpi, 16) > limit)
     why16 = QString("A 16-bit %1 at %2 dpi needs %3, more than the %4 "
                     "available for scanning.")
-                .arg(slides ? "slide holder scan" : "strip")
+                .arg(whole ? "whole holder scan" : "strip")
                 .arg(dpi)
                 .arg(gb(scanBytes(minW, minH, dpi, 16)))
                 .arg(gb(limit));
@@ -641,23 +692,32 @@ void ScannerApp::updateOptionStates() {
             : whyDust);
   }
 
-  // Detección de fotogramas: siempre en diapositivas (no hay posiciones fijas)
+  // Detección de fotogramas: siempre en diapositivas y en 120 (no hay
+  // posiciones fijas)
   {
     QSignalBlocker block(chkDetect);
-    chkDetect->setEnabled(!slides);
-    chkDetect->setChecked(slides || m_wantDetect);
+    chkDetect->setEnabled(!whole);
+    chkDetect->setChecked(whole || m_wantDetect);
     chkDetect->setToolTip(
-        slides ? "Slides are always detected: there are no fixed positions."
-               : "Find each frame in the scan and crop it to the picture. "
-                 "Unchecked, or if nothing is found, fixed positions are used.");
+        whole ? QString("%1 are always detected: there are no fixed positions.")
+                    .arg(medium ? "120 frames" : "Slides")
+              : "Find each frame in the scan and crop it to the picture. "
+                "Unchecked, or if nothing is found, fixed positions are used.");
   }
 
-  // Formato de fotograma: solo para tiras de negativos
+  // Formato: full/half solo para tiras de 35 mm. 120 vale para negativos y
+  // para película positiva (diapositiva sin montar).
   rbFullFrame->setEnabled(!slides);
   rbHalfFrame->setEnabled(!slides);
-  QString whyFrame = slides ? "Not used with slides." : "";
+  QString whyFrame = slides ? "Not used with mounted 35 mm slides "
+                              "(choose 120 medium for 120 slide film)."
+                            : "";
   rbFullFrame->setToolTip(whyFrame);
   rbHalfFrame->setToolTip(whyFrame);
+  rbMedium->setToolTip(
+      "120 film in the medium format holder: the whole holder is scanned and "
+      "each frame is detected from its borders; its format (6x4.5, 6x6, 6x7, "
+      "6x8, 6x9) is taken from its length along the film.");
 
   // Botones de escaneo: que tengan sentido y que la imagen quepa en memoria
   int depth = currentDepth();
@@ -667,16 +727,20 @@ void ScannerApp::updateOptionStates() {
     QString tip;
     bool usable;
   } scans[] = {
-      {btnScanStrip1, kStripW_mm, kStripH_mm, "Scan strip 1 only", !slides},
-      {btnScanStrip2, kStripW_mm, kStripH_mm, "Scan strip 2 only", !slides},
-      {btnScanDual, slides ? m_caps.tpuWidthMm : kDualW_mm,
-       slides ? m_caps.tpuHeightMm : kStripH_mm,
-       slides ? "Scan the whole slide holder" : "Scan both strips in one pass",
+      {btnScanStrip1, kStripW_mm, kStripH_mm, "Scan strip 1 only", !whole},
+      {btnScanStrip2, kStripW_mm, kStripH_mm, "Scan strip 2 only", !whole},
+      {btnScanDual, whole ? m_caps.tpuWidthMm : kDualW_mm,
+       whole ? m_caps.tpuHeightMm : kStripH_mm,
+       medium   ? "Scan the whole 120 film holder"
+       : slides ? "Scan the whole slide holder"
+                : "Scan both strips in one pass",
        true}};
   for (auto &s : scans) {
     if (!s.usable) {
       s.btn->setEnabled(false);
-      s.btn->setToolTip("Not used with slides: the whole holder is scanned.");
+      s.btn->setToolTip(QString("Not used with %1: the whole holder is "
+                                "scanned.")
+                            .arg(medium ? "120 film" : "slides"));
       continue;
     }
     double need = scanBytes(s.w, s.h, dpi, depth);
@@ -704,6 +768,7 @@ void ScannerApp::setBusy(bool busy) {
   cmbFilmType->setEnabled(!busy);
   rbFullFrame->setEnabled(!busy);
   rbHalfFrame->setEnabled(!busy);
+  rbMedium->setEnabled(!busy);
   if (busy) {
     chk16Bit->setEnabled(false);
     chkDust->setEnabled(false);
@@ -773,13 +838,16 @@ void ScannerApp::launchScan(int stripNumber, double x_mm, double y_mm,
   m_pendingStrip = stripNumber;
   m_pendingKind = cmbFilmType->currentIndex();
   m_pendingHalfFrame = rbHalfFrame->isChecked();
+  m_pendingMedium = rbMedium->isChecked();
   m_pendingDust = chkDust->isEnabled() && chkDust->isChecked();
   m_pendingDetect = chkDetect->isChecked();
   m_pendingWidthMm = width_mm;
   bool negative = m_pendingKind != kColorSlide;
 
   setBusy(true);
-  if (!negative)
+  if (m_pendingMedium)
+    lblStatus->setText("Scanning the 120 FILM HOLDER (this will take a while)...");
+  else if (!negative)
     lblStatus->setText("Scanning the SLIDE HOLDER (this will take a while)...");
   else if (stripNumber == 0)
     lblStatus->setText("Scanning FULL AREA (this will take a while)...");
@@ -812,7 +880,7 @@ void ScannerApp::startScan(int stripNumber) {
 }
 
 void ScannerApp::startScanDual() {
-  if (cmbFilmType->currentIndex() == kColorSlide)
+  if (wholeHolder())
     launchScan(0, 0, 0, m_caps.tpuWidthMm, m_caps.tpuHeightMm);
   else
     launchScan(0, kStrip1X_mm, 0, kDualW_mm, kStripH_mm);
@@ -848,6 +916,10 @@ void ScannerApp::onScanFinished() {
 
   cv::Mat &img = result.image;
   bool slides = m_pendingKind == kColorSlide;
+  bool medium = m_pendingMedium;
+  bool whole = slides || medium; // sin posiciones fijas
+  // Qué se ha buscado, para los mensajes
+  QString what = medium ? "120 frames" : slides ? "slides" : "photos";
   // epv600 (--film-type "Negative Film") ya entrega el positivo, sin la
   // máscara naranja. Con otros drivers hay que invertir aquí.
   if (!slides && !result.invertedByDriver)
@@ -860,15 +932,23 @@ void ScannerApp::onScanFinished() {
     cv::Rect rect;
     int strip;
     bool overscan;
+    QString mediumFormat;
   };
   std::vector<Job> jobs;
   QString note;
 
   // 1) Detección (como film-frames.py): portanegativos blanco en negativos
   // invertidos, negro en diapositivas
-  if (m_pendingDetect) {
-    double minFrame = (!slides && m_pendingHalfFrame) ? 12.0 : 20.0;
+  if (m_pendingDetect || whole) {
+    // Largo mínimo de un fotograma: 18 mm en half frame, 41,5 mm en 6x4.5
+    double minFrame = medium ? 30.0 : (!slides && m_pendingHalfFrame) ? 12.0
+                                                                      : 20.0;
     for (const DetectedFrame &d : detectFrames(img, dpi, !slides, minFrame)) {
+      if (medium) {
+        jobs.push_back({d.rect, 0, false,
+                        mediumFormatName(d.rect.height / pxPerMm)});
+        continue;
+      }
       int strip;
       if (slides)
         strip = 0;
@@ -879,14 +959,14 @@ void ScannerApp::onScanFinished() {
         double cx = (d.rect.x + d.rect.width / 2.0) / pxPerMm;
         strip = cx < (kStrip2X_mm - kStrip1X_mm + kStripW_mm) / 2 ? 1 : 2;
       }
-      jobs.push_back({d.rect, strip, false});
+      jobs.push_back({d.rect, strip, false, QString()});
     }
-    if (jobs.empty() && !slides)
+    if (jobs.empty() && !whole)
       note = " Frames not detected: fixed positions used.";
   }
 
   // 2) Posiciones fijas del portanegativos (solo tiras de negativos)
-  if (jobs.empty() && !slides) {
+  if (jobs.empty() && !whole) {
     const FrameFormat &fmt = m_pendingHalfFrame ? kHalfFrame : kFullFrame;
     int wpx = (int)(kStripW_mm * pxPerMm);
     std::vector<std::pair<int, int>> strips; // x en px, número de tira
@@ -901,18 +981,22 @@ void ScannerApp::onScanFinished() {
         int y = (int)((kOffsetY_mm + i * (fmt.photoH_mm + fmt.gap_mm)) * pxPerMm);
         int h = (int)(fmt.photoH_mm * pxPerMm);
         if (y + h <= img.rows)
-          jobs.push_back({cv::Rect(st.first, y, wpx, h), st.second, true});
+          jobs.push_back(
+              {cv::Rect(st.first, y, wpx, h), st.second, true, QString()});
       }
     }
   }
 
   if (jobs.empty()) {
-    lblStatus->setText(slides ? "No slides found." : "No photos found.");
+    lblStatus->setText("No " + what + " found.");
     lblStatus->setStyleSheet("color: red; font-weight: bold;");
     setBusy(false);
-    QString msg = slides ? "No slides were found in the scan. Is the "
-                           "slide holder in place and the slides inserted?"
-                         : "No photos were found in the scan.";
+    QString msg =
+        medium   ? "No 120 frames were found in the scan. Is the medium "
+                   "format holder in place with the film in it?"
+        : slides ? "No slides were found in the scan. Is the "
+                   "slide holder in place and the slides inserted?"
+                 : "No photos were found in the scan.";
     if (m_scanRemote)
       finishRemoteScan(msg, "");
     else
@@ -936,13 +1020,14 @@ void ScannerApp::onScanFinished() {
     int num = ++counters[jobs[i].strip];
     int before = tabWidget->count();
     processAndAddPhoto(img(jobs[i].rect).clone(), jobs[i].strip, num,
-                       m_pendingKind, m_pendingDust, dpi, jobs[i].overscan);
+                       m_pendingKind, m_pendingDust, dpi, jobs[i].overscan,
+                       jobs[i].mediumFormat);
     added += tabWidget->count() - before;
   }
 
   lblStatus->setText(QString("%1 %2 ready.%3")
                          .arg(added)
-                         .arg(slides ? "slides" : "photos")
+                         .arg(what)
                          .arg(note));
   lblStatus->setStyleSheet(note.isEmpty() ? "color: green; font-weight: bold;"
                                           : "color: #E65100; font-weight: bold;");

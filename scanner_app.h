@@ -104,13 +104,18 @@ private:
   // Procesa un fotograma (polvo, niveles, giro) y lo añade como pestaña.
   // kind: índice del selector de tipo de película. overscan: recortar un 4%
   // de borde (posiciones fijas, sin detección).
+  // mediumFormat: no vacío = fotograma de 120 ("6x6", "6x7"...): se nombra
+  // así y solo se gira si está en vertical.
   void processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum, int kind,
-                          bool dust, double dpi, bool overscan);
+                          bool dust, double dpi, bool overscan,
+                          const QString &mediumFormat = QString());
+  // Se escanea el portanegativos entero (diapositivas o formato medio)
+  bool wholeHolder() const;
 
   QString m_currentSaveDir;
   QString m_cfgDpi = "800"; // valores leídos de ~/.bscanner
   int m_cfgFilmType = 0;
-  bool m_cfgHalfFrame = false;
+  int m_cfgFrame = 0; // 0 = full frame, 1 = half frame, 2 = 120 medium
   bool m_want16Bit = false; // preferencia del usuario (aunque esté en gris)
   bool m_wantDust = false;
   bool m_wantDetect = true;
@@ -125,6 +130,7 @@ private:
   int m_pendingStrip = 0;
   int m_pendingKind = 0;
   bool m_pendingHalfFrame = false;
+  bool m_pendingMedium = false;
   bool m_pendingDust = false;
   bool m_pendingDetect = true;
   double m_pendingWidthMm = 24.0;
@@ -141,6 +147,7 @@ private:
   QComboBox *cmbFilmType;
   QRadioButton *rbFullFrame;
   QRadioButton *rbHalfFrame;
+  QRadioButton *rbMedium;
   QCheckBox *chk16Bit;
   QCheckBox *chkDust;
   QCheckBox *chkDetect;

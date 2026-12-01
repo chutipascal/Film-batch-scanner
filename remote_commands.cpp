@@ -45,7 +45,9 @@ QJsonObject ScannerApp::remoteSettings() const {
   s["dpi"] = cmbDpi->currentText().toInt();
   int film = cmbFilmType->currentIndex();
   s["film_type"] = (film >= 0 && film < kFilmCount) ? kFilmNames[film] : "";
-  s["frame"] = rbHalfFrame->isChecked() ? "half" : "full";
+  s["frame"] = rbMedium->isChecked()      ? "medium"
+               : rbHalfFrame->isChecked() ? "half"
+                                          : "full";
   s["depth16"] = checkState(chk16Bit, m_want16Bit);
   s["dust"] = checkState(chkDust, m_wantDust);
   s["detect"] = checkState(chkDetect, m_wantDetect);
@@ -173,8 +175,8 @@ QString ScannerApp::remoteSetSettings(const QJsonObject &args,
   }
   if (args.contains("frame")) {
     QString fr = args["frame"].toString();
-    if (fr != "full" && fr != "half")
-      return "frame must be full or half";
+    if (fr != "full" && fr != "half" && fr != "medium")
+      return "frame must be full, half or medium";
   }
   if (args.contains("save_folder") &&
       !QDir(args["save_folder"].toString()).exists())
@@ -187,9 +189,10 @@ QString ScannerApp::remoteSetSettings(const QJsonObject &args,
   if (dpiIdx >= 0)
     cmbDpi->setCurrentIndex(dpiIdx);
   if (args.contains("frame")) {
-    if (cmbFilmType->currentIndex() == 2)
-      warnings->append("frame format is not used with slides");
-    (args["frame"].toString() == "half" ? rbHalfFrame : rbFullFrame)
+    QString fr = args["frame"].toString();
+    if (cmbFilmType->currentIndex() == 2 && fr != "medium")
+      warnings->append("full/half frame is not used with mounted slides");
+    (fr == "medium" ? rbMedium : fr == "half" ? rbHalfFrame : rbFullFrame)
         ->setChecked(true);
   }
 

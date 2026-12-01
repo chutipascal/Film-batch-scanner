@@ -1,7 +1,7 @@
 # Batchscanner (visor_v600)
 
-Batch film scanner for the **Epson Perfection V600**: 35 mm negative strips
-and mounted slides.
+Batch film scanner for the **Epson Perfection V600**: 35 mm negative strips,
+mounted slides and 120 medium format film (6x4.5, 6x6, 6x7, 6x9).
 
 It scans the film holder with the transparency unit, finds every frame,
 crops it, turns negatives into positives, levels the colours, and lets you
@@ -28,6 +28,23 @@ adjust and save each photo as JPEG.
 - Slides: **SCAN SLIDES (whole holder)** scans the whole transparency unit
   area (68.6 x 242.3 mm on the V600, as reported by the driver) and finds
   every slide.
+- **120 medium (auto)** format: 120 film in the medium format holder.
+  **SCAN 120 FILM (whole holder)** scans the whole transparency unit area,
+  finds each frame from its borders (the gaps of unexposed film between
+  frames, which on 120 are not regular) and recognises its format from its
+  length along the film (the width is always about 56 mm):
+
+  | Format | Length along the film |
+  |---|---|
+  | 6x4.5 | ~41.5 mm |
+  | 6x6 | ~56 mm |
+  | 6x7 | ~69.5 mm |
+  | 6x8 | ~76 mm |
+  | 6x9 | ~84 mm |
+
+  A strip may mix formats. A frame that matches none (more than 6 mm off) is
+  labelled `120`. Works with negatives (black & white or color) and, choosing
+  **Color slide (positive)** + **120 medium**, with 120 slide film.
 - On startup (and with **Detect scanner**) the app asks the driver which
   resolutions and bit depths it offers with the transparency unit, and fills
   the **DPI** selector with them (V600 with `epv600`: 200, 400, 600, 800,
@@ -47,9 +64,12 @@ tooltip says why:
 - **16-bit color**: greyed out if the driver does not offer 16 bits at the
   selected resolution, or if a 16-bit scan would not fit in memory.
 - **Remove dust**: greyed out below 800 dpi.
-- **Auto-detect frames**: always on (greyed out) for slides, which have no
-  fixed positions.
-- **Strip 1 / Strip 2** and the frame format: greyed out for slides.
+- **Auto-detect frames**: always on (greyed out) for slides and 120 film,
+  which have no fixed positions.
+- **Strip 1 / Strip 2**: greyed out for slides and 120 film (the whole
+  holder is scanned).
+- **Full frame / Half frame**: greyed out for mounted slides (**120 medium**
+  stays available for 120 slide film).
 - Scan buttons: greyed out if the scan would not fit in memory (limit: a
   third of the RAM), e.g. the whole holder at 6400 dpi, 16-bit on a small
   machine. Each button's tooltip shows how much memory it needs.
@@ -82,11 +102,14 @@ becomes available again.
   - **Color slide**: the same limits for the three channels, so the slide
     keeps its colours.
   - **Black & White**: converted to pure grey, then levelled.
-- 90° rotation so the photo ends up in landscape orientation.
+- 90° rotation so the photo ends up in landscape orientation. 120 frames
+  are only rotated when they are taller than wide in the scan (6x7, 6x9);
+  6x4.5 is already landscape and 6x6 is square.
 
 ### Per-photo editor
-Each frame opens in its own tab (`1-3` = strip 1, photo 3; `S2` = slide 2)
-with its own "digital development" controls:
+Each frame opens in its own tab (`1-3` = strip 1, photo 3; `S2` = slide 2;
+`M1 6x7` = 120 frame 1, format 6x7) with its own "digital development"
+controls:
 - **Brightness**, **contrast**, **gamma**, **red (tint)** and
   **blue (temperature)** controls with real-time preview. They all start at
   "no change" (gamma 1.0), so a new photo looks exactly as processed.
@@ -119,8 +142,9 @@ adjustment as Claude makes it.
 | `close_photo` | Closes a tab (discards the photo) |
 | `save_photos` | Saves all photos, or one, as `SCNnnnnnn.jpg` to the default or a given folder |
 
-Photos are named like their tabs (`1-3` = strip 1, photo 3; `S2` = slide 2)
-or by their 0-based index.
+Photos are named like their tabs (`1-3` = strip 1, photo 3; `S2` = slide 2;
+`M1 6x7` = 120 frame 1) or by their 0-based index. In `set_settings`,
+`frame` is `full`, `half` or `medium` (120).
 
 How it works:
 - The application listens on a local Unix socket that only your user can
@@ -150,8 +174,8 @@ waiting before the scan ends, raise its tool timeout, e.g. start it with
 ### Persistent settings
 The application remembers between sessions, in the `~/.bscanner` file:
 - Destination folder (defaults to the user's Pictures folder).
-- Last resolution (DPI), film type, frame format, 16-bit, dust removal and
-  frame detection.
+- Last resolution (DPI), film type, frame format (`full`, `half` or
+  `medium`), 16-bit, dust removal and frame detection.
 
 ```
 /home/user/Pictures/Negatives
@@ -238,6 +262,12 @@ Slides:
 1. Place the mounted slides in the V600 slide holder.
 2. Choose DPI and **Color slide (positive)**.
 3. Press **SCAN SLIDES (whole holder)**.
+
+120 medium format:
+1. Place the 120 film in the V600 medium format holder.
+2. Choose DPI, the film type (negative, or **Color slide (positive)** for
+   120 slide film) and **120 medium (auto)**.
+3. Press **SCAN 120 FILM (whole holder)**.
 
 Then adjust each photo in its tab if needed, close the ones you don't want,
 and press **SAVE ALL (Auto)** or **SAVE ALL TO...**.
