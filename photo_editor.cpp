@@ -11,7 +11,7 @@
 
 PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
                          QString fileName, QWidget *parent)
-    : QWidget(parent), m_fileName(fileName) {
+    : QWidget(parent), m_fileName(fileName), m_infoText(infoText) {
 
   // Inicialización a Null
   m_sliderBrightness = nullptr;
@@ -151,6 +151,27 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
   // No llamamos a updateImage() directamente. Lo programamos para "dentro de un
   // rato" (0ms = próximo ciclo)
   QTimer::singleShot(0, this, SLOT(updateImage()));
+}
+
+// --- AJUSTES (también los usa el control remoto / MCP) ---
+// Los sliders guardan enteros: contraste, gamma, rojo y azul en centésimas.
+PhotoEditor::Adjustments PhotoEditor::defaultAdjustments() {
+  return {0, 1.0, 2.2, 1.0, 1.0};
+}
+
+PhotoEditor::Adjustments PhotoEditor::adjustments() const {
+  return {m_sliderBrightness->value(), m_sliderContrast->value() / 100.0,
+          m_sliderGamma->value() / 100.0, m_sliderRed->value() / 100.0,
+          m_sliderBlue->value() / 100.0};
+}
+
+void PhotoEditor::setAdjustments(const Adjustments &a) {
+  // QSlider::setValue ya recorta al rango; cada cambio repinta la vista
+  m_sliderBrightness->setValue(a.brightness);
+  m_sliderContrast->setValue((int)std::lround(a.contrast * 100));
+  m_sliderGamma->setValue((int)std::lround(a.gamma * 100));
+  m_sliderRed->setValue((int)std::lround(a.red * 100));
+  m_sliderBlue->setValue((int)std::lround(a.blue * 100));
 }
 
 void PhotoEditor::rotateRight() {

@@ -100,6 +100,52 @@ with its own "digital development" controls:
   continuing from the highest number already in the folder. If `SCN999999`
   is reached, it offers to create an `Archived_<date>` subfolder.
 
+### Remote control for Claude (MCP)
+An MCP server lets Claude (or any MCP client) drive the **running**
+application: change settings, scan, look at the photos, edit them and save
+them. Everything happens in the open window, so you see each scan and each
+adjustment as Claude makes it.
+
+| Tool | What it does in the app |
+|---|---|
+| `get_status` | Busy or not, scanner and what its driver offers, current settings (greyed-out options and why), open photos |
+| `detect_scanner` | Same as the **Detect scanner** button |
+| `set_settings` | Film type, DPI, frame format, 16-bit, dust removal, frame detection, save folder (through the same controls; greyed-out options are remembered and reported in `warnings`) |
+| `scan` | Same as **Strip 1**, **Strip 2** or **SCAN ... (All)** / **SCAN SLIDES**; waits until the photos are ready |
+| `list_photos` | Open photos (tabs) with their size and adjustments |
+| `get_photo` | Selects the photo's tab and returns a preview with its adjustments |
+| `adjust_photo` | Moves the photo's controls (brightness, contrast, gamma, red, blue), rotates, mirrors or resets it, and returns the new preview |
+| `close_photo` | Closes a tab (discards the photo) |
+| `save_photos` | Saves all photos, or one, as `SCNnnnnnn.jpg` to the default or a given folder |
+
+Photos are named like their tabs (`1-3` = strip 1, photo 3; `S2` = slide 2)
+or by their 0-based index.
+
+How it works:
+- The application listens on a local Unix socket that only your user can
+  open: `$XDG_RUNTIME_DIR/visor_v600.sock` (override it with the
+  `VISOR_V600_SOCKET` environment variable). Hover over the scanner name at
+  the right of the options row to see whether it is listening. Only one
+  instance of the application can listen at a time.
+- `mcp/visor_mcp.py` is the MCP server (stdio). It only uses the Python
+  standard library: nothing to install. It forwards each tool call to the
+  application through the socket.
+- The application must be open; otherwise the tools answer that it is not
+  running.
+- While the scanner is being detected (a few seconds at startup) requests
+  wait; during a scan, requests that change something answer "busy". A scan
+  started from Claude reports errors in the tool result instead of a dialog.
+
+Register it in Claude Code (once):
+
+```bash
+claude mcp add visor-v600 -- python3 /path/to/bscanner/mcp/visor_mcp.py
+```
+
+A scan at high resolution can take several minutes. If Claude Code gives up
+waiting before the scan ends, raise its tool timeout, e.g. start it with
+`MCP_TOOL_TIMEOUT=3600000 claude`.
+
 ### Persistent settings
 The application remembers between sessions, in the `~/.bscanner` file:
 - Destination folder (defaults to the user's Pictures folder).
@@ -124,6 +170,7 @@ detect=1
 - Qt 5 (Widgets, Gui, Core, Concurrent).
 - OpenCV 4.
 - C++11 compiler (g++) and `make`.
+- Python 3 (only for the MCP server; standard library only).
 - SANE driver for the V600 with transparency unit support: **`sane-epv600`**
   (recommended) or **Image Scan! / iscan (`epkowa`)** with the GT-X820 plugin.
   **Epson Scan 2 (`epsonscan2`)** does not expose the transparency unit on the
@@ -204,4 +251,7 @@ and press **SAVE ALL (Auto)** or **SAVE ALL TO...**.
 | `film_frames.cpp/.h` | Frame detection and auto levels (port of `detect()` / `auto_levels()` from `sane-epv600`'s `film-frames.py`). |
 | `dust_removal.cpp/.h` | Dust speck removal (port of `remove_dust()` from `film-frames.py`). |
 | `photo_editor.cpp/.h` | Per-photo edit tab (adjustments, rotate, mirror, save). |
-| `Makefile` | Build using `pkg-config`, Qt `moc` and linking against `libsane`. |
+| `remote_control.cpp/.h` | Local Unix socket server for remote control (JSON, one request per line). |
+| `remote_commands.cpp` | Remote control commands, acting on the window like the user would. |
+| `mcp/visor_mcp.py` | MCP server (stdio) for Claude, forwarding to the remote control socket. |
+| `Makefile` | Build using `pkg-config` (Qt Widgets/Concurrent/Network, OpenCV), Qt `moc` and linking against `libsane`. |

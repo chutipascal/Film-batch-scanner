@@ -1,8 +1,11 @@
 #ifndef SCANNER_APP_H
 #define SCANNER_APP_H
 
+#include "remote_control.h"
 #include "sane_scanner.h"
 #include <QCheckBox>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QComboBox>
 #include <QFutureWatcher>
 #include <QDir>
@@ -11,6 +14,9 @@
 #include <QRadioButton>
 #include <QTabWidget>
 #include <QWidget>
+#include <vector>
+
+class PhotoEditor;
 
 class ScannerApp : public QWidget {
   Q_OBJECT
@@ -38,6 +44,37 @@ private:
   void saveConfig();
   void performBatchSave(QString targetDir);
   QString getNextFileName(const QDir &dir, bool &limitReached);
+  // Guarda las fotos indicadas (todas si 'only' es nulo) con la numeración
+  // SCNnnnnnn.jpg, sin diálogos. Devuelve las rutas guardadas.
+  QStringList saveAllTo(QDir dir, PhotoEditor *only, QString *error);
+
+  // --- CONTROL REMOTO (MCP), ver remote_commands.cpp ---
+  void handleRemote(const QString &cmd, const QJsonObject &args,
+                    RemoteControl::Reply reply);
+  QJsonObject remoteStatus() const;
+  QJsonObject remoteSettings() const;
+  QString remoteSetSettings(const QJsonObject &args, QStringList *warnings);
+  QJsonObject photoInfo(int index) const;
+  QJsonArray photoList() const;
+  int findPhoto(const QJsonValue &ref, QString *error) const;
+  QString photoJpegBase64(PhotoEditor *editor, int maxSize) const;
+  // Respuestas remotas pendientes de que termine un escaneo / detección
+  void finishRemoteScan(const QString &error, const QString &note);
+  void finishRemoteDetect();
+
+  RemoteControl *m_remote = nullptr;
+  QString m_remoteError; // por qué no está activo el control remoto
+  std::vector<RemoteControl::Reply> m_scanReplies;
+  std::vector<RemoteControl::Reply> m_detectReplies;
+  bool m_scanRemote = false; // el escaneo en curso lo ha pedido el MCP
+  // Órdenes recibidas mientras se detecta el escáner (unos segundos): se
+  // atienden al terminar en vez de responder "ocupado"
+  struct QueuedRemote {
+    QString cmd;
+    QJsonObject args;
+    RemoteControl::Reply reply;
+  };
+  std::vector<QueuedRemote> m_queuedRemote;
 
   // Resultado de un escaneo ejecutado en segundo plano
   struct ScanResult {

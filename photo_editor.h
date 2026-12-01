@@ -16,18 +16,35 @@ public:
 
   cv::Mat getProcessedImage();
   QString getFileName() const { return m_fileName; }
+  QString infoText() const { return m_infoText; }
+  cv::Size imageSize() const { return m_originalMat.size(); }
+
+  // Ajustes actuales en las unidades que muestra la interfaz:
+  // brightness -100..100, contrast 0.01..3, gamma 0.01..5, red/blue 0.5..1.5
+  struct Adjustments {
+    int brightness;
+    double contrast, gamma, red, blue;
+  };
+  Adjustments adjustments() const;
+  // Mueve los sliders (la vista se actualiza igual que a mano). Los valores
+  // fuera de rango se recortan al rango del slider.
+  void setAdjustments(const Adjustments &a);
+  static Adjustments defaultAdjustments();
 
 signals:
   void saveRequested();
 
-private slots:
-  void updateImage();
+public slots:
   void rotateRight();
   void flipMirror();
+
+private slots:
+  void updateImage();
 
 private:
   cv::Mat m_originalMat;
   QString m_fileName;
+  QString m_infoText;
   bool m_isReady;
 
   QLabel *m_imageLabel;

@@ -215,6 +215,19 @@ ScannerApp::ScannerApp() {
           &ScannerApp::onDetectFinished);
 
   updateOptionStates();
+
+  // Control remoto para el servidor MCP (socket Unix local, solo el usuario)
+  m_remote = new RemoteControl(
+      [this](const QString &cmd, const QJsonObject &args,
+             RemoteControl::Reply reply) { handleRemote(cmd, args, reply); },
+      this);
+  if (m_remote->start(&m_remoteError))
+    lblDevice->setToolTip("Remote control (MCP) listening on " +
+                          m_remote->socketPath());
+  else
+    lblDevice->setToolTip("Remote control (MCP) not available: " +
+                          m_remoteError);
+
   // Preguntar al driver qué ofrece, ya con la ventana en pantalla
   QTimer::singleShot(0, this, &ScannerApp::startDetect);
 }
@@ -370,6 +383,39 @@ void ScannerApp::saveAllSelectDir() {
   }
 }
 
+// Sin diálogos: lo usan el guardado normal y el control remoto
+QStringList ScannerApp::saveAllTo(QDir dir, PhotoEditor *only,
+                                  QString *error) {
+  QStringList saved;
+  for (int i = 0; i < tabWidget->count(); ++i) {
+    PhotoEditor *editor = qobject_cast<PhotoEditor *>(tabWidget->widget(i));
+    if (!editor || (only && editor != only))
+      continue;
+    bool limit = false;
+    QString name = getNextFileName(dir, limit);
+    if (limit) {
+      if (error)
+        *error = "numbering limit (SCN999999) reached in " + dir.absolutePath();
+      break;
+    }
+    cv::Mat img = editor->getProcessedImage();
+    QString path = dir.filePath(name);
+    bool ok = false;
+    try {
+      ok = !img.empty() && cv::imwrite(path.toStdString(), img);
+    } catch (...) {
+      ok = false;
+    }
+    if (!ok) {
+      if (error)
+        *error = "could not write " + path;
+      break;
+    }
+    saved << path;
+  }
+  return saved;
+}
+
 void ScannerApp::performBatchSave(QString targetDirPath) {
   if (tabWidget->count() == 0)
     return;
@@ -394,19 +440,10 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
       return;
   }
 
-  int count = 0;
-  for (int i = 0; i < tabWidget->count(); ++i) {
-    PhotoEditor *editor = qobject_cast<PhotoEditor *>(tabWidget->widget(i));
-    if (editor) {
-      bool dummy;
-      QString name = getNextFileName(dir, dummy);
-      cv::Mat img = editor->getProcessedImage();
-      if (!img.empty()) {
-        cv::imwrite(dir.filePath(name).toStdString(), img);
-        count++;
-      }
-    }
-  }
+  QString error;
+  int count = saveAllTo(dir, nullptr, &error).size();
+  if (!error.isEmpty())
+    QMessageBox::warning(this, "Error", "Error while saving: " + error);
   QMessageBox::information(
       this, "Done",
       QString("Saved %1 photos to:\n%2").arg(count).arg(dir.absolutePath()));
@@ -722,6 +759,7 @@ void ScannerApp::onDetectFinished() {
   }
   fillDpiCombo();
   setBusy(false);
+  finishRemoteDetect();
 }
 
 void ScannerApp::launchScan(int stripNumber, double x_mm, double y_mm,
@@ -796,9 +834,12 @@ void ScannerApp::onScanFinished() {
     lblStatus->setText("Scan failed.");
     lblStatus->setStyleSheet("color: red; font-weight: bold;");
     setBusy(false);
-    QMessageBox::critical(this, "Error",
-                          result.error.isEmpty() ? "Scan error."
-                                                 : result.error);
+    QString err = result.error.isEmpty() ? "Scan error." : result.error;
+    // Pedido por el MCP: el error va en la respuesta, sin diálogo modal
+    if (m_scanRemote)
+      finishRemoteScan(err, "");
+    else
+      QMessageBox::critical(this, "Error", err);
     return;
   }
 
@@ -869,11 +910,13 @@ void ScannerApp::onScanFinished() {
     lblStatus->setText(slides ? "No slides found." : "No photos found.");
     lblStatus->setStyleSheet("color: red; font-weight: bold;");
     setBusy(false);
-    QMessageBox::warning(this, "Nothing found",
-                         slides ? "No slides were found in the scan. Is the "
-                                  "slide holder in place and the slides "
-                                  "inserted?"
-                                : "No photos were found in the scan.");
+    QString msg = slides ? "No slides were found in the scan. Is the "
+                           "slide holder in place and the slides inserted?"
+                         : "No photos were found in the scan.";
+    if (m_scanRemote)
+      finishRemoteScan(msg, "");
+    else
+      QMessageBox::warning(this, "Nothing found", msg);
     return;
   }
 
@@ -904,4 +947,6 @@ void ScannerApp::onScanFinished() {
   lblStatus->setStyleSheet(note.isEmpty() ? "color: green; font-weight: bold;"
                                           : "color: #E65100; font-weight: bold;");
   setBusy(false);
+  if (m_scanRemote)
+    finishRemoteScan("", note.trimmed());
 }
