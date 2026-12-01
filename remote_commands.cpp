@@ -3,6 +3,7 @@
 // (mueve los controles, pulsa los botones), así que todo se ve en la app.
 
 #include "photo_editor.h"
+#include "photo_strip.h"
 #include "scanner_app.h"
 #include <QFileInfo>
 #include <QJsonArray>
@@ -84,38 +85,38 @@ QJsonObject ScannerApp::remoteStatus() const {
   st["scanner"] = sc;
 
   st["settings"] = remoteSettings();
-  st["photo_count"] = tabWidget->count();
-  st["selected_photo"] = tabWidget->currentIndex();
+  st["photo_count"] = photos->count();
+  st["selected_photo"] = photos->currentIndex();
   return st;
 }
 
 QJsonObject ScannerApp::photoInfo(int index) const {
   QJsonObject o;
-  PhotoEditor *e = qobject_cast<PhotoEditor *>(tabWidget->widget(index));
+  PhotoEditor *e = qobject_cast<PhotoEditor *>(photos->widget(index));
   if (!e)
     return o;
   o["index"] = index;
-  o["name"] = tabWidget->tabText(index);
+  o["name"] = photos->tabText(index);
   o["file_name"] = e->getFileName();
   o["info"] = e->infoText();
   cv::Size sz = e->imageSize();
   o["width"] = sz.width;
   o["height"] = sz.height;
   o["adjustments"] = adjustmentsJson(e->adjustments());
-  o["selected"] = (index == tabWidget->currentIndex());
+  o["selected"] = (index == photos->currentIndex());
   return o;
 }
 
 QJsonArray ScannerApp::photoList() const {
   QJsonArray a;
-  for (int i = 0; i < tabWidget->count(); ++i)
+  for (int i = 0; i < photos->count(); ++i)
     a.append(photoInfo(i));
   return a;
 }
 
 // Una foto por índice (desde 0) o por el nombre de su pestaña ("1-3", "S2")
 int ScannerApp::findPhoto(const QJsonValue &ref, QString *error) const {
-  int n = tabWidget->count();
+  int n = photos->count();
   if (n == 0) {
     *error = "there are no photos open; scan first";
     return -1;
@@ -129,11 +130,11 @@ int ScannerApp::findPhoto(const QJsonValue &ref, QString *error) const {
   }
   QString name = ref.toString();
   for (int i = 0; i < n; ++i)
-    if (tabWidget->tabText(i) == name)
+    if (photos->tabText(i) == name)
       return i;
   QStringList names;
   for (int i = 0; i < n; ++i)
-    names << tabWidget->tabText(i);
+    names << photos->tabText(i);
   *error = QString("no photo '%1' (open: %2)").arg(name, names.join(", "));
   return -1;
 }
@@ -352,7 +353,7 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
     }
 
   } else if (cmd == "list_photos") {
-    reply({{"photos", photoList()}, {"selected", tabWidget->currentIndex()}},
+    reply({{"photos", photoList()}, {"selected", photos->currentIndex()}},
           "");
 
   } else if (cmd == "get_photo" || cmd == "adjust_photo") {
@@ -362,10 +363,10 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
       reply({}, err);
       return;
     }
-    PhotoEditor *e = qobject_cast<PhotoEditor *>(tabWidget->widget(idx));
+    PhotoEditor *e = qobject_cast<PhotoEditor *>(photos->widget(idx));
     // Mostrar en la app la foto con la que se está trabajando
     if (args["select"].toBool(true))
-      tabWidget->setCurrentIndex(idx);
+      photos->setCurrentIndex(idx);
 
     if (cmd == "adjust_photo") {
       PhotoEditor::Adjustments a = args["reset"].toBool(false)
@@ -420,7 +421,7 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
       reply({}, err);
       return;
     }
-    QString name = tabWidget->tabText(idx);
+    QString name = photos->tabText(idx);
     closeTab(idx);
     reply({{"closed", name}, {"photos", photoList()}}, "");
 
@@ -433,8 +434,8 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
         reply({}, err);
         return;
       }
-      only = qobject_cast<PhotoEditor *>(tabWidget->widget(idx));
-    } else if (tabWidget->count() == 0) {
+      only = qobject_cast<PhotoEditor *>(photos->widget(idx));
+    } else if (photos->count() == 0) {
       reply({}, "there are no photos open to save");
       return;
     }
@@ -457,7 +458,7 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
     lblStatus->setText(QString("Saved %1 photos to %2")
                            .arg(saved.size())
                            .arg(dir.absolutePath()));
-    lblStatus->setStyleSheet("color: green; font-weight: bold;");
+    lblStatus->setStyleSheet("color: #81c784;");
     QJsonObject r{{"saved", QJsonArray::fromStringList(saved)},
                   {"folder", dir.absolutePath()}};
     // Si algo falló a medias, se informa del error (lo guardado queda)
@@ -474,7 +475,7 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
       reply({}, "app must be rawtherapee or darktable");
       return;
     }
-    int idx = tabWidget->currentIndex();
+    int idx = photos->currentIndex();
     if (args.contains("photo")) {
       QString err;
       idx = findPhoto(args["photo"], &err);
@@ -482,7 +483,7 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
         reply({}, err);
         return;
       }
-      tabWidget->setCurrentIndex(idx);
+      photos->setCurrentIndex(idx);
     }
     QString version = args["version"].toString("raw");
     if (version != "raw" && version != "processed") {
@@ -497,8 +498,8 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
     }
     lblStatus->setText(QString("Sent %1 to %2")
                            .arg(QFileInfo(path).fileName(), app));
-    lblStatus->setStyleSheet("color: green; font-weight: bold;");
-    reply({{"photo", tabWidget->tabText(idx)},
+    lblStatus->setStyleSheet("color: #81c784;");
+    reply({{"photo", photos->tabText(idx)},
            {"file", path},
            {"app", app},
            {"version", version}},

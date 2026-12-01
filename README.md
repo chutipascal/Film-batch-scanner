@@ -9,6 +9,21 @@ adjust and save each photo as JPEG.
 
 ## Features
 
+### Window
+Dark, neutral grey theme (as in photo development programs, so the grey
+does not change how the photos' colour and brightness are perceived), with
+one accent colour for the main action and the selection. Three panels:
+
+- **Left, scanning**: film type, format, resolution and options, the scan
+  buttons, a progress bar and the status, and the scanner.
+- **Centre**: the selected photo, as large as the window allows.
+- **Right, developing**: the selected photo's adjustments, histogram,
+  **Save this photo...** and **Open in...**.
+- **Bottom**: the film strip with a thumbnail of every scanned photo, and
+  **Save all** / **Save all to...** / **Also save RAW (TIFF)**.
+
+The panels can be resized by dragging their borders.
+
 ### Scanning
 - Talks directly to the scanner through **SANE** with the transparency unit
   (TPU). Backend priority: `epv600` (V600 fork of epkowa) > `epkowa` >
@@ -20,16 +35,16 @@ adjust and save each photo as JPEG.
   - **Color slide (positive)**: mounted slides in the slide holder.
 - Negative strips:
   - **Strip 1** / **Strip 2**: scans only one of the two strips in the film
-    holder (the photos are added to the open tabs).
-  - **SCAN ... PHOTOS (All)**: scans both strips in a single pass (replaces
-    the open tabs).
-  - Frame format: **Full frame (24x36)**, 6 photos per strip, or **Half frame
+    holder (the photos are added to the open ones).
+  - **Scan both strips (... photos)**: scans both strips in a single pass
+    (replaces the open photos).
+  - Frame format: **35 mm full frame (24x36)**, 6 photos per strip, or **35 mm half frame
     (18x24)**, 12 photos per strip, for Olympus PEN-style cameras.
-- Slides: **SCAN SLIDES (whole holder)** scans the whole transparency unit
+- Slides: **Scan slides (whole holder)** scans the whole transparency unit
   area (68.6 x 242.3 mm on the V600, as reported by the driver) and finds
   every slide.
-- **120 medium (auto)** format: 120 film in the medium format holder.
-  **SCAN 120 FILM (whole holder)** scans the whole transparency unit area,
+- **120 medium format (auto)**: 120 film in the medium format holder.
+  **Scan 120 film (whole holder)** scans the whole transparency unit area,
   finds each frame from its borders (the gaps of unexposed film between
   frames, which on 120 are not regular) and recognises its format from its
   length along the film (the width is always about 56 mm):
@@ -69,7 +84,7 @@ tooltip says why:
   which have no fixed positions.
 - **Strip 1 / Strip 2**: greyed out for slides and 120 film (the whole
   holder is scanned).
-- **Full frame / Half frame**: greyed out for mounted slides (**120 medium**
+- **35 mm full / half frame**: greyed out for mounted slides (**120 medium format**
   stays available for 120 slide film).
 - Scan buttons: greyed out if the scan would not fit in memory (limit: a
   third of the RAM), e.g. the whole holder at 6400 dpi, 16-bit on a small
@@ -120,20 +135,25 @@ becomes available again.
   are only rotated when they are taller than wide in the scan (6x7, 6x9);
   6x4.5 is already landscape and 6x6 is square.
 
-### Per-photo editor
-Each frame opens in its own tab (`1-3` = strip 1, photo 3; `S2` = slide 2;
-`M1 6x7` = 120 frame 1, format 6x7) with its own "digital development"
-controls:
-- **Brightness**, **contrast**, **gamma**, **red (tint)** and
-  **blue (temperature)** controls with real-time preview. They all start at
-  "no change" (gamma 1.0), so a new photo looks exactly as processed.
-- **Rotate** (90° clockwise) and **Mirror** (horizontal flip) buttons.
-- **Save** a single photo with a dialog to choose name and folder.
-- Tabs can be closed to discard unwanted photos.
+### Photos and developing
+Each frame appears in the film strip (`1-3` = strip 1, photo 3; `S2` =
+slide 2; `M1 6x7` = 120 frame 1, format 6x7). Click a thumbnail to show the
+photo large and its own development controls on the right:
+- **Tone**: **Brightness**, **Contrast**, **Gamma**; **Color**: **Red
+  (tint)** and **Blue (temperature)**, with real-time preview (computed on
+  a reduced copy, so it stays fluid at any resolution; saving always uses
+  the full resolution). They all start at "no change" (gamma 1.0), so a new
+  photo looks exactly as processed.
+- **Rotate** (90° clockwise), **Mirror** (horizontal flip) and **Reset**
+  (back to no adjustments).
+- RGB **histogram** of the photo as shown.
+- **Save this photo...** with a dialog to choose name and folder.
+- Discard unwanted photos with **Delete** or right-click → **Discard
+  photo** in the film strip.
 
 ### Saving
-- **SAVE ALL (Auto)**: saves all open photos to the default folder.
-- **SAVE ALL TO...**: lets you pick a folder, which becomes the new default.
+- **Save all**: saves all open photos to the default folder.
+- **Save all to...**: lets you pick a folder, which becomes the new default.
 - Photos are numbered sequentially as `SCN000001.jpg`, `SCN000002.jpg`, ...
   continuing from the highest number already in the folder. If `SCN999999`
   is reached, it offers to create an `Archived_<date>` subfolder.
@@ -146,7 +166,7 @@ controls:
   adjustments, so it can be developed in another program. Only rotation
   and mirror (the automatic ones and the editor's) are applied, so it has
   the same orientation as the JPEG.
-- **OPEN IN...** menu: sends the active photo to **RawTherapee** or
+- **Open in...** menu: sends the active photo to **RawTherapee** or
   **darktable** (an entry is greyed out if that program is not installed).
   The photo's RAW is saved as `SCNnnnnnn.tif` in the save folder, with the
   usual numbering, and opened in that program, which keeps its own
@@ -167,15 +187,15 @@ adjustment as Claude makes it.
 | `get_status` | Busy or not, scanner and what its driver offers, current settings (greyed-out options and why), open photos |
 | `detect_scanner` | Same as the **Detect scanner** button |
 | `set_settings` | Film type, DPI, frame format, 16-bit, dust removal, frame detection, save folder (through the same controls; greyed-out options are remembered and reported in `warnings`) |
-| `scan` | Same as **Strip 1**, **Strip 2** or **SCAN ... (All)** / **SCAN SLIDES**; waits until the photos are ready |
-| `list_photos` | Open photos (tabs) with their size and adjustments |
-| `get_photo` | Selects the photo's tab and returns a preview: `version` `processed` (default, as shown in the app) or `raw` (the frame as the scanner delivered it, unprocessed; shown in 8 bits) |
+| `scan` | Same as **Strip 1**, **Strip 2** or the main scan button (both strips / slides / 120 film); waits until the photos are ready |
+| `list_photos` | Open photos (film strip) with their size and adjustments |
+| `get_photo` | Selects the photo in the film strip and returns a preview: `version` `processed` (default, as shown in the app) or `raw` (the frame as the scanner delivered it, unprocessed; shown in 8 bits) |
 | `adjust_photo` | Moves the photo's controls (brightness, contrast, gamma, red, blue), rotates, mirrors or resets it, and returns the new preview |
-| `close_photo` | Closes a tab (discards the photo) |
+| `close_photo` | Discards a photo (removes it from the film strip) |
 | `save_photos` | Saves all photos, or one, as `SCNnnnnnn.jpg` to the default or a given folder; with `raw`, also the `SCNnnnnnn.tif` RAW (defaults to the **Also save RAW** checkbox) |
-| `open_in_editor` | Same as **OPEN IN...**: saves the active photo (or `photo`) as `SCNnnnnnn.tif` and opens it in `rawtherapee` or `darktable`; `version` `raw` (default, 16-bit if scanned so) or `processed` (with levels, dust removal and adjustments, 8-bit) |
+| `open_in_editor` | Same as **Open in...**: saves the active photo (or `photo`) as `SCNnnnnnn.tif` and opens it in `rawtherapee` or `darktable`; `version` `raw` (default, 16-bit if scanned so) or `processed` (with levels, dust removal and adjustments, 8-bit) |
 
-Photos are named like their tabs (`1-3` = strip 1, photo 3; `S2` = slide 2;
+Photos are named as in the film strip (`1-3` = strip 1, photo 3; `S2` = slide 2;
 `M1 6x7` = 120 frame 1) or by their 0-based index. In `set_settings`,
 `frame` is `full`, `half` or `medium` (120), and `save_raw` sets the
 **Also save RAW** checkbox.
@@ -305,32 +325,33 @@ Negative strips:
 1. Place the negative strips in the V600 film holder (positions 1 and 2).
 2. Choose DPI, film type (black & white or color negative) and format
    (full / half frame).
-3. Press **Strip 1**, **Strip 2** or **SCAN ... PHOTOS (All)**.
+3. Press **Strip 1**, **Strip 2** or **Scan both strips**.
 
 Slides:
 1. Place the mounted slides in the V600 slide holder.
 2. Choose DPI and **Color slide (positive)**.
-3. Press **SCAN SLIDES (whole holder)**.
+3. Press **Scan slides (whole holder)**.
 
 120 medium format:
 1. Place the 120 film in the V600 medium format holder.
 2. Choose DPI, the film type (negative, or **Color slide (positive)** for
-   120 slide film) and **120 medium (auto)**.
-3. Press **SCAN 120 FILM (whole holder)**.
+   120 slide film) and **120 medium format (auto)**.
+3. Press **Scan 120 film (whole holder)**.
 
-Then adjust each photo in its tab if needed, close the ones you don't want,
-and press **SAVE ALL (Auto)** or **SAVE ALL TO...**.
+Then pick each photo in the film strip and adjust it if needed, discard the
+ones you don't want (Delete), and press **Save all** or **Save all to...**.
 
 ## Code structure
 
 | File | Contents |
 |---|---|
-| `main.cpp` | Qt application entry point. |
+| `main.cpp` | Qt application entry point and dark theme. |
 | `scanner_app.cpp/.h` | Main window: controls, async scanning, frame processing, saving and settings. |
 | `sane_scanner.cpp/.h` | Scanner access via SANE: querying resolutions/bit depths/scan area and reading the image into a `cv::Mat`. |
 | `film_frames.cpp/.h` | Frame detection and auto levels (port of `detect()` / `auto_levels()` from `sane-epv600`'s `film-frames.py`). |
 | `dust_removal.cpp/.h` | Dust speck removal (port of `remove_dust()` from `film-frames.py`). |
-| `photo_editor.cpp/.h` | Per-photo edit tab (adjustments, rotate, mirror, save). |
+| `photo_editor.cpp/.h` | A photo: its large view, and its development panel (adjustments, rotate, mirror, reset, histogram, save). |
+| `photo_strip.cpp/.h` | Film strip of thumbnails; keeps the large view and the development panel in sync with the selected photo. |
 | `remote_control.cpp/.h` | Local Unix socket server for remote control (JSON, one request per line). |
 | `remote_commands.cpp` | Remote control commands, acting on the window like the user would. |
 | `mcp/visor_mcp.py` | MCP server (stdio) for Claude, forwarding to the remote control socket. |

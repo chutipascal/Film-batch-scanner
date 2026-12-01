@@ -22,119 +22,207 @@
 #include <QTimer>
 #include <QTextStream>
 #include <QVBoxLayout>
+#include <QSplitter>
+#include "photo_strip.h"
 #include <QtConcurrent/QtConcurrent>
 
 ScannerApp::ScannerApp() {
-  setWindowTitle("Film Scanner - Epson V600");
-  resize(1200, 950);
+  setWindowTitle("Visor V600");
+  resize(1400, 900);
 
   // 1. CARGAR CONFIGURACIÓN AL INICIO
   loadConfig();
 
-  QVBoxLayout *mainLayout = new QVBoxLayout(this);
+  // Título de sección de un panel lateral
+  auto section = [](const QString &text) {
+    QLabel *l = new QLabel(text.toUpper());
+    l->setObjectName("sectionTitle");
+    return l;
+  };
 
-  QLabel *lblTitle = new QLabel("Film Scanning: Negative Strips and Slides");
-  lblTitle->setStyleSheet(
-      "font-size: 18px; font-weight: bold; margin-bottom: 10px; color: #333;");
-  lblTitle->setAlignment(Qt::AlignCenter);
-  mainLayout->addWidget(lblTitle);
+  // ================= PANEL IZQUIERDO: ESCANEO =================
+  QWidget *left = new QWidget();
+  left->setObjectName("sidePanel");
+  left->setMinimumWidth(250);
+  QVBoxLayout *leftLay = new QVBoxLayout(left);
 
-  // --- CONTROLES DE ESCANEO ---
-  QHBoxLayout *scanLayout = new QHBoxLayout();
-
-  QLabel *lblDpi = new QLabel("DPI:");
-  lblDpi->setStyleSheet("font-weight: bold;");
-  scanLayout->addWidget(lblDpi);
-
-  // Se rellena con lo que ofrece el driver (fillDpiCombo)
-  cmbDpi = new QComboBox();
-  cmbDpi->setMinimumWidth(80);
-  scanLayout->addWidget(cmbDpi);
-
-  scanLayout->addSpacing(15);
-
-  QLabel *lblFilm = new QLabel("Type:");
-  lblFilm->setStyleSheet("font-weight: bold;");
-  scanLayout->addWidget(lblFilm);
-
+  leftLay->addWidget(section("Film"));
   cmbFilmType = new QComboBox();
   // El orden coincide con FilmKind
   cmbFilmType->addItem("Black & White (negative)");
   cmbFilmType->addItem("Color (negative)");
   cmbFilmType->addItem("Color slide (positive)");
-  cmbFilmType->setMinimumWidth(180);
-  scanLayout->addWidget(cmbFilmType);
-
-  scanLayout->addSpacing(15);
+  leftLay->addWidget(cmbFilmType);
 
   // Formato: 35 mm completo (24x36) o medio (18x24, cámaras PEN), o
   // formato medio 120 (6x4.5, 6x6, 6x7, 6x9; se detecta cada fotograma)
-  QLabel *lblFrame = new QLabel("Format:");
-  lblFrame->setStyleSheet("font-weight: bold;");
-  scanLayout->addWidget(lblFrame);
-
-  rbFullFrame = new QRadioButton("Full frame (24x36)");
-  rbHalfFrame = new QRadioButton("Half frame (18x24)");
-  rbMedium = new QRadioButton("120 medium (auto)");
+  leftLay->addWidget(section("Format"));
+  rbFullFrame = new QRadioButton("35 mm full frame (24x36)");
+  rbHalfFrame = new QRadioButton("35 mm half frame (18x24)");
+  rbMedium = new QRadioButton("120 medium format (auto)");
   QButtonGroup *frameGroup = new QButtonGroup(this);
-  frameGroup->addButton(rbFullFrame);
-  frameGroup->addButton(rbHalfFrame);
-  frameGroup->addButton(rbMedium);
-  scanLayout->addWidget(rbFullFrame);
-  scanLayout->addWidget(rbHalfFrame);
-  scanLayout->addWidget(rbMedium);
+  for (QRadioButton *rb : {rbFullFrame, rbHalfFrame, rbMedium}) {
+    frameGroup->addButton(rb);
+    leftLay->addWidget(rb);
+  }
 
-  scanLayout->addSpacing(20);
+  leftLay->addWidget(section("Scan"));
+  QHBoxLayout *dpiRow = new QHBoxLayout();
+  dpiRow->addWidget(new QLabel("Resolution"));
+  // Se rellena con lo que ofrece el driver (fillDpiCombo)
+  cmbDpi = new QComboBox();
+  cmbDpi->setMinimumWidth(90);
+  dpiRow->addWidget(cmbDpi, 1);
+  dpiRow->addWidget(new QLabel("dpi"));
+  leftLay->addLayout(dpiRow);
 
-  // Botones Individuales
+  // Opciones (se ponen en gris si no se pueden usar)
+  chk16Bit = new QCheckBox("16-bit color");
+  chkDust = new QCheckBox("Remove dust");
+  chkDetect = new QCheckBox("Auto-detect frames");
+  for (QCheckBox *c : {chk16Bit, chkDust, chkDetect})
+    leftLay->addWidget(c);
+
+  leftLay->addSpacing(12);
+  QHBoxLayout *stripRow = new QHBoxLayout();
   btnScanStrip1 = new QPushButton("Strip 1");
   connect(btnScanStrip1, &QPushButton::clicked, [this]() { startScan(1); });
-  scanLayout->addWidget(btnScanStrip1);
-
   btnScanStrip2 = new QPushButton("Strip 2");
   connect(btnScanStrip2, &QPushButton::clicked, [this]() { startScan(2); });
-  scanLayout->addWidget(btnScanStrip2);
+  stripRow->addWidget(btnScanStrip1);
+  stripRow->addWidget(btnScanStrip2);
+  leftLay->addLayout(stripRow);
 
-  // Botón Escanear Todo
+  // Acción principal: escanear todo el portanegativos
   btnScanDual = new QPushButton();
-  btnScanDual->setStyleSheet(
-      "background-color: #E91E63; color: white; font-weight: bold; padding: "
-      "10px; border-radius: 5px; font-size: 14px;");
-  btnScanDual->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  btnScanDual->setObjectName("primary");
+  btnScanDual->setMinimumHeight(42);
   connect(btnScanDual, &QPushButton::clicked, this, &ScannerApp::startScanDual);
-  scanLayout->addWidget(btnScanDual);
+  leftLay->addWidget(btnScanDual);
 
-  mainLayout->addLayout(scanLayout);
+  progress = new QProgressBar();
+  progress->setTextVisible(false);
+  progress->setMaximumHeight(6);
+  progress->setVisible(false);
+  leftLay->addWidget(progress);
 
-  // --- OPCIONES (se ponen en gris si no se pueden usar) ---
-  QHBoxLayout *optLayout = new QHBoxLayout();
-  QLabel *lblOpts = new QLabel("Options:");
-  lblOpts->setStyleSheet("font-weight: bold;");
-  optLayout->addWidget(lblOpts);
+  lblStatus = new QLabel("Ready");
+  lblStatus->setWordWrap(true);
+  leftLay->addWidget(lblStatus);
 
-  chk16Bit = new QCheckBox("16-bit color");
-  optLayout->addWidget(chk16Bit);
-  optLayout->addSpacing(15);
+  leftLay->addStretch();
 
-  chkDust = new QCheckBox("Remove dust");
-  optLayout->addWidget(chkDust);
-  optLayout->addSpacing(15);
-
-  chkDetect = new QCheckBox("Auto-detect frames");
-  optLayout->addWidget(chkDetect);
-  optLayout->addStretch();
-
+  leftLay->addWidget(section("Scanner"));
   lblDevice = new QLabel();
-  lblDevice->setStyleSheet("color: gray;");
-  optLayout->addWidget(lblDevice);
-
+  lblDevice->setObjectName("deviceLabel");
+  lblDevice->setWordWrap(true);
+  leftLay->addWidget(lblDevice);
   btnDetect = new QPushButton("Detect scanner");
   btnDetect->setToolTip(
       "Ask the driver again which resolutions and bit depths it offers");
   connect(btnDetect, &QPushButton::clicked, this, &ScannerApp::startDetect);
-  optLayout->addWidget(btnDetect);
+  leftLay->addWidget(btnDetect);
 
-  mainLayout->addLayout(optLayout);
+  // ================= CENTRO Y DERECHA: FOTOS =================
+  photos = new PhotoStrip(this);
+  connect(photos, &PhotoStrip::closeRequested, this, &ScannerApp::closeTab);
+
+  QWidget *right = new QWidget();
+  right->setObjectName("sidePanel");
+  right->setMinimumWidth(270);
+  QVBoxLayout *rightLay = new QVBoxLayout(right);
+  rightLay->addWidget(section("Develop"));
+  rightLay->addWidget(photos->panel(), 1);
+
+  // Enviar la foto activa (su RAW) a un programa de revelado
+  btnOpenIn = new QToolButton();
+  btnOpenIn->setText("Open in...");
+  btnOpenIn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  btnOpenIn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  btnOpenIn->setToolTip(
+      "Save the active photo's RAW (the frame as the scanner delivered it) "
+      "as SCNnnnnnn.tif in the save folder and open it in RawTherapee or "
+      "darktable.");
+  btnOpenIn->setPopupMode(QToolButton::InstantPopup);
+  QMenu *openMenu = new QMenu(btnOpenIn);
+  struct {
+    const char *label, *app;
+  } editors[] = {{"RawTherapee", "rawtherapee"}, {"darktable", "darktable"}};
+  for (auto &ed : editors) {
+    QString app = ed.app, label = ed.label;
+    QAction *act = openMenu->addAction(label);
+    if (editorExecutable(app).isEmpty()) {
+      act->setEnabled(false);
+      act->setText(label + " (not installed)");
+    }
+    connect(act, &QAction::triggered, this, [this, app, label]() {
+      QString path;
+      QString err = sendToEditor(photos->currentIndex(), app, &path);
+      if (err.isEmpty()) {
+        lblStatus->setText(QString("Sent %1 to %2")
+                               .arg(QFileInfo(path).fileName(), label));
+        lblStatus->setStyleSheet("color: #81c784;");
+      } else {
+        QMessageBox::warning(this, "Open in " + label, err);
+      }
+    });
+  }
+  btnOpenIn->setMenu(openMenu);
+  btnOpenIn->setEnabled(false);
+  rightLay->addWidget(btnOpenIn);
+
+  QSplitter *split = new QSplitter(Qt::Horizontal);
+  split->addWidget(left);
+  split->addWidget(photos->view());
+  split->addWidget(right);
+  split->setStretchFactor(0, 0);
+  split->setStretchFactor(1, 1);
+  split->setStretchFactor(2, 0);
+  split->setSizes({280, 820, 300});
+  for (int i = 0; i < 3; ++i)
+    split->setCollapsible(i, false);
+
+  // ================= ABAJO: MINIATURAS Y GUARDADO =================
+  QWidget *bottom = new QWidget();
+  bottom->setObjectName("bottomBar");
+  QHBoxLayout *bottomLay = new QHBoxLayout(bottom);
+  bottomLay->addWidget(photos->strip(), 1);
+
+  QVBoxLayout *saveLay = new QVBoxLayout();
+  btnSaveAuto = new QPushButton("Save all");
+  btnSaveAuto->setObjectName("primary");
+  btnSaveAuto->setToolTip("Saves to: " + m_currentSaveDir);
+  connect(btnSaveAuto, &QPushButton::clicked, this, &ScannerApp::saveAllAuto);
+  btnSaveAuto->setEnabled(false);
+  saveLay->addWidget(btnSaveAuto);
+
+  btnSaveSelect = new QPushButton("Save all to...");
+  btnSaveSelect->setToolTip("Choose a folder and set it as the default");
+  connect(btnSaveSelect, &QPushButton::clicked, this,
+          &ScannerApp::saveAllSelectDir);
+  btnSaveSelect->setEnabled(false);
+  saveLay->addWidget(btnSaveSelect);
+
+  chkSaveRaw = new QCheckBox("Also save RAW (TIFF)");
+  chkSaveRaw->setToolTip(
+      "Next to each SCNnnnnnn.jpg, also write SCNnnnnnn.tif: the frame as "
+      "the scanner delivered it, lossless and with the scan's bit depth "
+      "(16-bit if scanned in 16-bit), without levels, dust removal or "
+      "adjustments. Only rotation and mirror are applied.");
+  chkSaveRaw->setChecked(m_wantRaw);
+  connect(chkSaveRaw, &QCheckBox::toggled, this, [this](bool on) {
+    m_wantRaw = on;
+    saveConfig();
+  });
+  saveLay->addWidget(chkSaveRaw);
+  saveLay->addStretch();
+  bottomLay->addLayout(saveLay);
+
+  QVBoxLayout *mainLayout = new QVBoxLayout(this);
+  mainLayout->setContentsMargins(0, 0, 0, 0);
+  mainLayout->setSpacing(0);
+  mainLayout->addWidget(split, 1);
+  mainLayout->addWidget(bottom);
 
   // Restaurar la última configuración usada
   fillDpiCombo();
@@ -181,94 +269,6 @@ ScannerApp::ScannerApp() {
       updateOptionStates();
       saveConfig();
     });
-
-  // --- BARRA INFERIOR (GUARDADO) ---
-  QHBoxLayout *saveLayout = new QHBoxLayout();
-
-  btnSaveAuto = new QPushButton("SAVE ALL (Auto)");
-  btnSaveAuto->setToolTip("Saves to: " + m_currentSaveDir);
-  btnSaveAuto->setStyleSheet(
-      "background-color: #4CAF50; color: white; font-weight: bold; padding: "
-      "10px; border-radius: 5px;");
-  connect(btnSaveAuto, &QPushButton::clicked, this, &ScannerApp::saveAllAuto);
-  btnSaveAuto->setEnabled(false);
-  saveLayout->addWidget(btnSaveAuto);
-
-  btnSaveSelect = new QPushButton("SAVE ALL TO...");
-  btnSaveSelect->setToolTip("Choose a folder and set it as the default");
-  btnSaveSelect->setStyleSheet(
-      "background-color: #009688; color: white; font-weight: bold; padding: "
-      "10px; border-radius: 5px;");
-  connect(btnSaveSelect, &QPushButton::clicked, this,
-          &ScannerApp::saveAllSelectDir);
-  btnSaveSelect->setEnabled(false);
-  saveLayout->addWidget(btnSaveSelect);
-
-  chkSaveRaw = new QCheckBox("Also save RAW (TIFF)");
-  chkSaveRaw->setToolTip(
-      "Next to each SCNnnnnnn.jpg, also write SCNnnnnnn.tif: the frame as "
-      "the scanner delivered it, lossless and with the scan's bit depth "
-      "(16-bit if scanned in 16-bit), without levels, dust removal or "
-      "adjustments. Only rotation and mirror are applied.");
-  chkSaveRaw->setChecked(m_wantRaw);
-  connect(chkSaveRaw, &QCheckBox::toggled, this, [this](bool on) {
-    m_wantRaw = on;
-    saveConfig();
-  });
-  saveLayout->addWidget(chkSaveRaw);
-
-  // Enviar la foto activa (su RAW) a un programa de revelado
-  btnOpenIn = new QToolButton();
-  btnOpenIn->setText("OPEN IN...");
-  btnOpenIn->setToolTip(
-      "Save the active photo's RAW (the frame as the scanner delivered it) "
-      "as SCNnnnnnn.tif in the save folder and open it in RawTherapee or "
-      "darktable.");
-  btnOpenIn->setPopupMode(QToolButton::InstantPopup);
-  btnOpenIn->setStyleSheet(
-      "QToolButton { background-color: #5C6BC0; color: white; font-weight: "
-      "bold; padding: 10px; border-radius: 5px; }");
-  QMenu *openMenu = new QMenu(btnOpenIn);
-  struct {
-    const char *label, *app;
-  } editors[] = {{"RawTherapee", "rawtherapee"}, {"darktable", "darktable"}};
-  for (auto &ed : editors) {
-    QString app = ed.app, label = ed.label;
-    QAction *act = openMenu->addAction(label);
-    if (editorExecutable(app).isEmpty()) {
-      act->setEnabled(false);
-      act->setText(label + " (not installed)");
-    }
-    connect(act, &QAction::triggered, this, [this, app, label]() {
-      QString path;
-      QString err = sendToEditor(tabWidget->currentIndex(), app, &path);
-      if (err.isEmpty()) {
-        lblStatus->setText(QString("Sent %1 to %2")
-                               .arg(QFileInfo(path).fileName(), label));
-        lblStatus->setStyleSheet("color: green; font-weight: bold;");
-      } else {
-        QMessageBox::warning(this, "Open in " + label, err);
-      }
-    });
-  }
-  btnOpenIn->setMenu(openMenu);
-  btnOpenIn->setEnabled(false);
-  saveLayout->addWidget(btnOpenIn);
-
-  mainLayout->addLayout(saveLayout);
-
-  lblStatus = new QLabel("Status: Ready");
-  lblStatus->setAlignment(Qt::AlignCenter);
-  lblStatus->setStyleSheet("font-size: 12px; margin-top: 5px;");
-  mainLayout->addWidget(lblStatus);
-
-  tabWidget = new QTabWidget();
-  tabWidget->setStyleSheet(
-      "QTabBar::tab { height: 30px; width: 100px; font-weight: bold; }");
-  tabWidget->setTabsClosable(true);
-  connect(tabWidget, &QTabWidget::tabCloseRequested, this,
-          &ScannerApp::closeTab);
-  mainLayout->addWidget(tabWidget);
 
   connect(&m_scanWatcher, &QFutureWatcher<ScanResult>::finished, this,
           &ScannerApp::onScanFinished);
@@ -367,10 +367,10 @@ void ScannerApp::saveConfig() {
 
 // --- GESTIÓN DE PESTAÑAS ---
 void ScannerApp::closeTab(int index) {
-  QWidget *widget = tabWidget->widget(index);
-  tabWidget->removeTab(index);
+  QWidget *widget = photos->widget(index);
+  photos->removeTab(index);
   delete widget;
-  if (tabWidget->count() == 0) {
+  if (photos->count() == 0) {
     btnSaveAuto->setEnabled(false);
     btnSaveSelect->setEnabled(false);
     btnOpenIn->setEnabled(false);
@@ -380,9 +380,9 @@ void ScannerApp::closeTab(int index) {
 void ScannerApp::clearTabs() {
   // QTabWidget::clear() no destruye los widgets: hay que borrarlos a mano o
   // cada PhotoEditor (con su imagen a resolución completa) queda en memoria.
-  while (tabWidget->count() > 0) {
-    QWidget *widget = tabWidget->widget(0);
-    tabWidget->removeTab(0);
+  while (photos->count() > 0) {
+    QWidget *widget = photos->widget(0);
+    photos->removeTab(0);
     delete widget;
   }
 }
@@ -459,7 +459,7 @@ QString ScannerApp::editorExecutable(const QString &app) {
 
 QString ScannerApp::sendToEditor(int index, const QString &app,
                                  QString *path, bool processed) {
-  PhotoEditor *e = qobject_cast<PhotoEditor *>(tabWidget->widget(index));
+  PhotoEditor *e = qobject_cast<PhotoEditor *>(photos->widget(index));
   if (!e)
     return "there is no photo selected";
   QString exe = editorExecutable(app);
@@ -528,8 +528,8 @@ void ScannerApp::saveAllSelectDir() {
 QStringList ScannerApp::saveAllTo(QDir dir, PhotoEditor *only,
                                   QString *error, bool raw) {
   QStringList saved;
-  for (int i = 0; i < tabWidget->count(); ++i) {
-    PhotoEditor *editor = qobject_cast<PhotoEditor *>(tabWidget->widget(i));
+  for (int i = 0; i < photos->count(); ++i) {
+    PhotoEditor *editor = qobject_cast<PhotoEditor *>(photos->widget(i));
     if (!editor || (only && editor != only))
       continue;
     bool limit = false;
@@ -568,7 +568,7 @@ QStringList ScannerApp::saveAllTo(QDir dir, PhotoEditor *only,
 }
 
 void ScannerApp::performBatchSave(QString targetDirPath) {
-  if (tabWidget->count() == 0)
+  if (photos->count() == 0)
     return;
   QDir dir(targetDirPath);
   if (!dir.exists())
@@ -745,7 +745,7 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
   editor->setRawImage(raw);
   connect(editor, &PhotoEditor::saveRequested, this,
           &ScannerApp::saveSinglePhoto);
-  tabWidget->addTab(editor, tabName);
+  photos->addTab(editor, tabName);
 }
 
 // --- ESCANEO ---
@@ -755,15 +755,15 @@ bool ScannerApp::wholeHolder() const {
 
 void ScannerApp::updateScanDualLabel() {
   if (rbMedium->isChecked()) {
-    btnScanDual->setText("🚀 SCAN 120 FILM (whole holder)");
+    btnScanDual->setText("Scan 120 film (whole holder)");
     return;
   }
   if (cmbFilmType->currentIndex() == kColorSlide) {
-    btnScanDual->setText("🚀 SCAN SLIDES (whole holder)");
+    btnScanDual->setText("Scan slides (whole holder)");
     return;
   }
   int total = 2 * (rbHalfFrame->isChecked() ? kHalfFrame : kFullFrame).perStrip;
-  btnScanDual->setText(QString("🚀 SCAN %1 PHOTOS (All)").arg(total));
+  btnScanDual->setText(QString("Scan both strips (%1 photos)").arg(total));
 }
 
 // --- OPCIONES DISPONIBLES ---
@@ -911,6 +911,11 @@ void ScannerApp::updateOptionStates() {
 
 void ScannerApp::setBusy(bool busy) {
   m_busy = busy;
+  // Progreso indeterminado mientras se escanea o detecta; al procesar las
+  // fotos, onScanFinished pone el avance real
+  progress->setVisible(busy);
+  if (busy)
+    progress->setRange(0, 0);
   btnScanStrip1->setEnabled(!busy);
   btnScanStrip2->setEnabled(!busy);
   btnScanDual->setEnabled(!busy);
@@ -928,7 +933,7 @@ void ScannerApp::setBusy(bool busy) {
     updateOptionStates();
   }
 
-  bool canSave = !busy && tabWidget->count() > 0;
+  bool canSave = !busy && photos->count() > 0;
   btnSaveAuto->setEnabled(canSave);
   btnSaveSelect->setEnabled(canSave);
   btnOpenIn->setEnabled(canSave);
@@ -941,7 +946,7 @@ void ScannerApp::startDetect() {
   m_detectActive = true;
   setBusy(true);
   lblStatus->setText("Detecting scanner and its options...");
-  lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
+  lblStatus->setStyleSheet("color: #64b5f6;");
 
   SaneScanner *sc = &scanner;
   m_detectWatcher.setFuture(QtConcurrent::run([sc]() {
@@ -965,14 +970,14 @@ void ScannerApp::onDetectFinished() {
   if (r.caps.detected) {
     m_caps = r.caps;
     lblDevice->setText(m_caps.device);
-    lblStatus->setText("Status: Ready");
+    lblStatus->setText("Ready");
     lblStatus->setStyleSheet("");
   } else {
     // Sin escáner: opciones por defecto; el error saldrá al escanear
     m_caps = ScanCaps::defaults();
     lblDevice->setText("No scanner detected (default options)");
     lblStatus->setText("Scanner not detected: " + r.error);
-    lblStatus->setStyleSheet("color: #E65100; font-weight: bold;");
+    lblStatus->setStyleSheet("color: #ffb74d;");
   }
   fillDpiCombo();
   setBusy(false);
@@ -1005,7 +1010,7 @@ void ScannerApp::launchScan(int stripNumber, double x_mm, double y_mm,
     lblStatus->setText("Scanning FULL AREA (this will take a while)...");
   else
     lblStatus->setText(QString("Scanning strip %1...").arg(stripNumber));
-  lblStatus->setStyleSheet("color: magenta; font-weight: bold;");
+  lblStatus->setStyleSheet("color: #64b5f6;");
 
   // El escaneo (bloqueante) se hace en un hilo aparte para no congelar la UI
   SaneScanner *sc = &scanner;
@@ -1052,7 +1057,7 @@ void ScannerApp::onScanFinished() {
 
   if (result.image.empty()) {
     lblStatus->setText("Scan failed.");
-    lblStatus->setStyleSheet("color: red; font-weight: bold;");
+    lblStatus->setStyleSheet("color: #e57373;");
     setBusy(false);
     QString err = result.error.isEmpty() ? "Scan error." : result.error;
     // Pedido por el MCP: el error va en la respuesta, sin diálogo modal
@@ -1141,7 +1146,7 @@ void ScannerApp::onScanFinished() {
 
   if (jobs.empty()) {
     lblStatus->setText("No " + what + " found.");
-    lblStatus->setStyleSheet("color: red; font-weight: bold;");
+    lblStatus->setStyleSheet("color: #e57373;");
     setBusy(false);
     QString msg =
         medium   ? "No 120 frames were found in the scan. Is the medium "
@@ -1164,25 +1169,27 @@ void ScannerApp::onScanFinished() {
   std::map<int, int> counters;
   int added = 0;
   for (size_t i = 0; i < jobs.size(); ++i) {
+    progress->setRange(0, (int)jobs.size());
+    progress->setValue((int)i);
     lblStatus->setText(QString("Processing photo %1 of %2%3...")
                            .arg(i + 1)
                            .arg(jobs.size())
                            .arg(m_pendingDust ? " (removing dust)" : ""));
     QCoreApplication::processEvents();
     int num = ++counters[jobs[i].strip];
-    int before = tabWidget->count();
+    int before = photos->count();
     processAndAddPhoto(img(jobs[i].rect).clone(), jobs[i].strip, num,
                        m_pendingKind, m_pendingDust, dpi, jobs[i].overscan,
                        jobs[i].mediumFormat);
-    added += tabWidget->count() - before;
+    added += photos->count() - before;
   }
 
   lblStatus->setText(QString("%1 %2 ready.%3")
                          .arg(added)
                          .arg(what)
                          .arg(note));
-  lblStatus->setStyleSheet(note.isEmpty() ? "color: green; font-weight: bold;"
-                                          : "color: #E65100; font-weight: bold;");
+  lblStatus->setStyleSheet(note.isEmpty() ? "color: #81c784;"
+                                          : "color: #ffb74d;");
   setBusy(false);
   if (m_scanRemote)
     finishRemoteScan("", note.trimmed());

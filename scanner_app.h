@@ -12,12 +12,13 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QTabWidget>
+#include <QProgressBar>
 #include <QToolButton>
 #include <QWidget>
 #include <vector>
 
 class PhotoEditor;
+class PhotoStrip;
 
 class ScannerApp : public QWidget {
   Q_OBJECT
@@ -173,7 +174,8 @@ private:
   QLabel *lblDevice;
 
   QLabel *lblStatus;
-  QTabWidget *tabWidget;
+  PhotoStrip *photos; // miniaturas + foto + revelado
+  QProgressBar *progress;
 };
 
 #endif

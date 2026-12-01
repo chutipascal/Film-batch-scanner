@@ -1,156 +1,194 @@
 #include "photo_editor.h"
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QImage>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
-#include <QScrollArea>
-#include <QTimer> // <--- IMPORTANTE
+#include <QResizeEvent>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <cmath>
 #include <vector>
+
+namespace {
+// Lado mayor de la copia con la que se calcula la vista previa: los
+// ajustes se ven al instante aunque el escaneo sea de 6400 dpi
+const int kPreviewMax = 1600;
+} // namespace
+
+// --- HISTOGRAMA RGB de la vista previa ---
+class HistogramWidget : public QWidget {
+public:
+  explicit HistogramWidget(QWidget *parent = nullptr) : QWidget(parent) {
+    setMinimumHeight(90);
+    setToolTip("Histogram of the photo as shown (red, green, blue)");
+  }
+  void setImage(const QImage &img) {
+    for (auto &h : m_hist)
+      std::fill(h.begin(), h.end(), 0);
+    QImage im = img.convertToFormat(QImage::Format_RGB888);
+    for (int y = 0; y < im.height(); y += 2) {
+      const uchar *p = im.constScanLine(y);
+      for (int x = 0; x < im.width(); x += 2) {
+        ++m_hist[0][p[3 * x]];
+        ++m_hist[1][p[3 * x + 1]];
+        ++m_hist[2][p[3 * x + 2]];
+      }
+    }
+    update();
+  }
+
+protected:
+  void paintEvent(QPaintEvent *) override {
+    QPainter p(this);
+    p.fillRect(rect(), QColor(0x1e, 0x1e, 0x1e));
+    // Suavizado (los niveles estirados dejan huecos entre valores y el
+    // histograma sale "en peine") y escala con raíz cuadrada para que los
+    // picos no aplasten el resto
+    std::vector<double> sm[3];
+    double maxv = 1;
+    for (int c = 0; c < 3; ++c) {
+      sm[c].assign(256, 0.0);
+      for (int i = 0; i < 256; ++i) {
+        double sum = 0;
+        int n = 0;
+        for (int k = std::max(0, i - 3); k <= std::min(255, i + 3); ++k, ++n)
+          sum += m_hist[c][k];
+        sm[c][i] = std::sqrt(sum / n);
+        if (i > 0 && i < 255)
+          maxv = std::max(maxv, sm[c][i]);
+      }
+    }
+    const QColor colors[3] = {QColor(230, 80, 80, 140), QColor(80, 200, 80, 140),
+                              QColor(90, 140, 240, 140)};
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setCompositionMode(QPainter::CompositionMode_Plus);
+    for (int c = 0; c < 3; ++c) {
+      QPainterPath path;
+      path.moveTo(0, height());
+      for (int i = 0; i < 256; ++i) {
+        double v = std::min(1.0, sm[c][i] / maxv);
+        path.lineTo(i * (width() - 1) / 255.0, height() - v * (height() - 2));
+      }
+      path.lineTo(width(), height());
+      path.closeSubpath();
+      p.fillPath(path, colors[c]);
+    }
+  }
+
+private:
+  std::vector<int> m_hist[3] = {std::vector<int>(256), std::vector<int>(256),
+                                std::vector<int>(256)};
+};
 
 PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
                          QString fileName, QWidget *parent)
     : QWidget(parent), m_fileName(fileName), m_infoText(infoText) {
 
-  // Inicialización a Null
-  m_sliderBrightness = nullptr;
-  m_sliderContrast = nullptr;
-  m_sliderGamma = nullptr;
-  m_sliderRed = nullptr;
-  m_sliderBlue = nullptr;
-  m_imageLabel = nullptr;
-  m_valBrightness = nullptr;
-  m_valContrast = nullptr;
-  m_valGamma = nullptr;
-  m_valRed = nullptr;
-  m_valBlue = nullptr;
-  m_isReady = false;
-
-  // Clonar imagen (y asegurar 3 canales BGR para evitar problemas de memoria)
+  // Copia en 8 bits y 3 canales (la vista y los ajustes trabajan así)
   if (originalImage.empty()) {
     m_originalMat = cv::Mat::zeros(100, 100, CV_8UC3);
   } else {
     m_originalMat = originalImage.clone();
-    if (m_originalMat.channels() == 1) {
+    if (m_originalMat.channels() == 1)
       cv::cvtColor(m_originalMat, m_originalMat, cv::COLOR_GRAY2BGR);
-    }
-    // El procesado (LUT de gamma, vista previa) trabaja en 8 bits.
-    if (m_originalMat.depth() == CV_16U) {
+    if (m_originalMat.depth() == CV_16U)
       m_originalMat.convertTo(m_originalMat, CV_8U, 1.0 / 257.0);
-    }
   }
+  rebuildPreviewSource();
 
+  // --- VISTA (este widget) ---
   QVBoxLayout *layout = new QVBoxLayout(this);
-
-  // 1. Visor
-  QScrollArea *scroll = new QScrollArea();
+  layout->setContentsMargins(0, 0, 0, 0);
   m_imageLabel = new QLabel();
+  m_imageLabel->setObjectName("photoView");
   m_imageLabel->setAlignment(Qt::AlignCenter);
-  scroll->setWidget(m_imageLabel);
-  scroll->setWidgetResizable(true);
-  scroll->setAlignment(Qt::AlignCenter);
-  layout->addWidget(scroll, 1);
+  m_imageLabel->setMinimumSize(200, 150);
+  m_imageLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+  layout->addWidget(m_imageLabel);
 
-  // 2. Controles
-  QGroupBox *controlPanel = new QGroupBox("Digital Development");
-  controlPanel->setStyleSheet("QGroupBox { border: 1px solid gray; "
-                              "border-radius: 5px; margin-top: 5px; }");
-  controlPanel->setMaximumHeight(380);
-  QVBoxLayout *panelLayout = new QVBoxLayout(controlPanel);
+  // --- PANEL DE REVELADO (va en el panel derecho de la ventana) ---
+  m_controls = new QWidget();
+  QVBoxLayout *panel = new QVBoxLayout(m_controls);
+  panel->setContentsMargins(0, 0, 0, 0);
 
-  // --- CREACIÓN EXPLÍCITA DE SLIDERS (Sin Lambdas para evitar errores de
-  // puntero) ---
+  QLabel *title = new QLabel(m_infoText.section("  |  ", 0, 0));
+  title->setObjectName("photoTitle");
+  panel->addWidget(title);
+  QLabel *size = new QLabel(m_infoText.section("  |  ", 1));
+  size->setObjectName("photoInfo");
+  panel->addWidget(size);
 
-  // Brillo
-  QHBoxLayout *r1 = new QHBoxLayout();
-  r1->addWidget(new QLabel("Brightness:"));
-  m_sliderBrightness = new QSlider(Qt::Horizontal);
-  m_sliderBrightness->setRange(-100, 100);
-  m_sliderBrightness->setValue(0);
-  r1->addWidget(m_sliderBrightness);
-  m_valBrightness = new QLabel("0");
-  r1->addWidget(m_valBrightness);
-  panelLayout->addLayout(r1);
+  // Fila de un ajuste: nombre y valor arriba, slider debajo
+  auto addSlider = [](QGridLayout *g, int row, const QString &name, int min,
+                      int max, int value, QSlider *&slider, QLabel *&val) {
+    g->addWidget(new QLabel(name), row * 2, 0);
+    val = new QLabel();
+    val->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    val->setObjectName("sliderValue");
+    g->addWidget(val, row * 2, 1);
+    slider = new QSlider(Qt::Horizontal);
+    slider->setRange(min, max);
+    slider->setValue(value);
+    g->addWidget(slider, row * 2 + 1, 0, 1, 2);
+  };
 
-  // Contraste
-  QHBoxLayout *r2 = new QHBoxLayout();
-  r2->addWidget(new QLabel("Contrast:"));
-  m_sliderContrast = new QSlider(Qt::Horizontal);
-  m_sliderContrast->setRange(1, 300);
-  m_sliderContrast->setValue(100);
-  r2->addWidget(m_sliderContrast);
-  m_valContrast = new QLabel("100");
-  r2->addWidget(m_valContrast);
-  panelLayout->addLayout(r2);
+  QGroupBox *tone = new QGroupBox("Tone");
+  QGridLayout *toneGrid = new QGridLayout(tone);
+  addSlider(toneGrid, 0, "Brightness", -100, 100, 0, m_sliderBrightness,
+            m_valBrightness);
+  addSlider(toneGrid, 1, "Contrast", 1, 300, 100, m_sliderContrast,
+            m_valContrast);
+  addSlider(toneGrid, 2, "Gamma", 1, 500, 100, m_sliderGamma, m_valGamma);
+  panel->addWidget(tone);
 
-  // Gamma
-  QHBoxLayout *r3 = new QHBoxLayout();
-  r3->addWidget(new QLabel("Gamma:"));
-  m_sliderGamma = new QSlider(Qt::Horizontal);
-  m_sliderGamma->setRange(1, 500);
-  m_sliderGamma->setValue(100); // 1.0 = sin cambio
-  r3->addWidget(m_sliderGamma);
-  m_valGamma = new QLabel("1.00");
-  r3->addWidget(m_valGamma);
-  panelLayout->addLayout(r3);
+  QGroupBox *color = new QGroupBox("Color");
+  QGridLayout *colorGrid = new QGridLayout(color);
+  addSlider(colorGrid, 0, "Red (tint)", 50, 150, 100, m_sliderRed, m_valRed);
+  addSlider(colorGrid, 1, "Blue (temperature)", 50, 150, 100, m_sliderBlue,
+            m_valBlue);
+  panel->addWidget(color);
 
-  // Rojo
-  QHBoxLayout *r4 = new QHBoxLayout();
-  r4->addWidget(new QLabel("Red (Tint):"));
-  m_sliderRed = new QSlider(Qt::Horizontal);
-  m_sliderRed->setRange(50, 150);
-  m_sliderRed->setValue(100);
-  r4->addWidget(m_sliderRed);
-  m_valRed = new QLabel("100");
-  r4->addWidget(m_valRed);
-  panelLayout->addLayout(r4);
-
-  // Azul
-  QHBoxLayout *r5 = new QHBoxLayout();
-  r5->addWidget(new QLabel("Blue (Temp):"));
-  m_sliderBlue = new QSlider(Qt::Horizontal);
-  m_sliderBlue->setRange(50, 150);
-  m_sliderBlue->setValue(100);
-  r5->addWidget(m_sliderBlue);
-  m_valBlue = new QLabel("100");
-  r5->addWidget(m_valBlue);
-  panelLayout->addLayout(r5);
-
-  // Botones
   QHBoxLayout *tools = new QHBoxLayout();
   m_btnRotate = new QPushButton("Rotate");
+  m_btnRotate->setToolTip("Rotate 90° clockwise");
   m_btnFlip = new QPushButton("Mirror");
+  m_btnFlip->setToolTip("Flip horizontally");
+  m_btnReset = new QPushButton("Reset");
+  m_btnReset->setToolTip("Back to no adjustments");
   tools->addWidget(m_btnRotate);
   tools->addWidget(m_btnFlip);
-  panelLayout->addLayout(tools);
+  tools->addWidget(m_btnReset);
+  panel->addLayout(tools);
 
-  m_btnSave = new QPushButton("Save: " + m_fileName);
-  m_btnSave->setStyleSheet(
-      "background-color: #FF9800; color: white; padding: 5px;");
-  panelLayout->addWidget(m_btnSave);
+  m_histogram = new HistogramWidget();
+  panel->addWidget(m_histogram);
+  panel->addStretch();
 
-  layout->addWidget(controlPanel);
+  m_btnSave = new QPushButton("Save this photo...");
+  m_btnSave->setToolTip("Save as " + m_fileName + " (choose name and folder)");
+  panel->addWidget(m_btnSave);
 
-  // 3. CONEXIONES
-  connect(m_sliderBrightness, &QSlider::valueChanged, this,
-          &PhotoEditor::updateImage);
-  connect(m_sliderContrast, &QSlider::valueChanged, this,
-          &PhotoEditor::updateImage);
-  connect(m_sliderGamma, &QSlider::valueChanged, this,
-          &PhotoEditor::updateImage);
-  connect(m_sliderRed, &QSlider::valueChanged, this, &PhotoEditor::updateImage);
-  connect(m_sliderBlue, &QSlider::valueChanged, this,
-          &PhotoEditor::updateImage);
+  // --- CONEXIONES ---
+  for (QSlider *s : {m_sliderBrightness, m_sliderContrast, m_sliderGamma,
+                     m_sliderRed, m_sliderBlue})
+    connect(s, &QSlider::valueChanged, this, &PhotoEditor::updateImage);
   connect(m_btnRotate, &QPushButton::clicked, this, &PhotoEditor::rotateRight);
   connect(m_btnFlip, &QPushButton::clicked, this, &PhotoEditor::flipMirror);
+  connect(m_btnReset, &QPushButton::clicked, this,
+          &PhotoEditor::resetAdjustments);
   connect(m_btnSave, &QPushButton::clicked, this, &PhotoEditor::saveRequested);
 
-  // 4. INICIALIZACIÓN DIFERIDA (El Truco Mágico)
+  // Primera vista previa en el siguiente ciclo de eventos
   m_isReady = true;
-  // No llamamos a updateImage() directamente. Lo programamos para "dentro de un
-  // rato" (0ms = próximo ciclo)
-  QTimer::singleShot(0, this, SLOT(updateImage()));
+  QTimer::singleShot(0, this, &PhotoEditor::updateImage);
+}
+
+PhotoEditor::~PhotoEditor() {
+  // El panel vive en otro sitio de la ventana: se va con la foto
+  if (m_controls)
+    delete m_controls;
 }
 
 // --- AJUSTES (también los usa el control remoto / MCP) ---
@@ -174,6 +212,18 @@ void PhotoEditor::setAdjustments(const Adjustments &a) {
   m_sliderBlue->setValue((int)std::lround(a.blue * 100));
 }
 
+void PhotoEditor::resetAdjustments() { setAdjustments(defaultAdjustments()); }
+
+void PhotoEditor::rebuildPreviewSource() {
+  double scale = (double)kPreviewMax /
+                 std::max(m_originalMat.cols, m_originalMat.rows);
+  if (scale < 1.0)
+    cv::resize(m_originalMat, m_previewSrc, cv::Size(), scale, scale,
+               cv::INTER_AREA);
+  else
+    m_previewSrc = m_originalMat;
+}
+
 void PhotoEditor::rotateRight() {
   if (m_originalMat.empty())
     return;
@@ -182,6 +232,7 @@ void PhotoEditor::rotateRight() {
   m_originalMat = tmp;
   if (!m_rawMat.empty())
     cv::rotate(m_rawMat, m_rawMat, cv::ROTATE_90_CLOCKWISE);
+  rebuildPreviewSource();
   updateImage();
 }
 
@@ -193,85 +244,93 @@ void PhotoEditor::flipMirror() {
   m_originalMat = tmp;
   if (!m_rawMat.empty())
     cv::flip(m_rawMat, m_rawMat, 1);
+  rebuildPreviewSource();
   updateImage();
 }
 
-cv::Mat PhotoEditor::getProcessedImage() {
-  if (m_originalMat.empty() || !m_isReady)
-    return cv::Mat();
-  if (!m_sliderBrightness || !m_sliderBlue)
-    return m_originalMat; // Chequeo rápido
-
+// Aplica los ajustes de los sliders a una imagen BGR de 8 bits
+cv::Mat PhotoEditor::processImage(const cv::Mat &src) const {
   int bri = m_sliderBrightness->value();
   double con = m_sliderContrast->value() / 100.0;
   double gam = m_sliderGamma->value() / 100.0;
   double r_f = m_sliderRed->value() / 100.0;
   double b_f = m_sliderBlue->value() / 100.0;
 
-  cv::Mat proc = m_originalMat.clone();
+  cv::Mat proc = src.clone();
 
-  // Balance Color
+  // Balance de color
   std::vector<cv::Mat> ch;
   cv::split(proc, ch);
   if (ch.size() == 3) {
-    if (abs(b_f - 1.0) > 0.01)
+    if (std::abs(b_f - 1.0) > 0.01)
       ch[0].convertTo(ch[0], -1, b_f, 0);
-    if (abs(r_f - 1.0) > 0.01)
+    if (std::abs(r_f - 1.0) > 0.01)
       ch[2].convertTo(ch[2], -1, r_f, 0);
     cv::merge(ch, proc);
   }
 
   // Gamma
-  if (abs(gam - 1.0) > 0.01) {
+  if (std::abs(gam - 1.0) > 0.01) {
     cv::Mat lut(1, 256, CV_8U);
     uchar *p = lut.ptr();
     for (int i = 0; i < 256; ++i)
-      p[i] = cv::saturate_cast<uchar>(pow(i / 255.0, gam) * 255.0);
+      p[i] = cv::saturate_cast<uchar>(std::pow(i / 255.0, gam) * 255.0);
     cv::LUT(proc, lut, proc);
   }
 
-  // Brillo/Contraste
+  // Brillo / contraste
   proc.convertTo(proc, -1, con, bri);
   return proc;
+}
+
+cv::Mat PhotoEditor::getProcessedImage() {
+  if (m_originalMat.empty() || !m_isReady)
+    return cv::Mat();
+  return processImage(m_originalMat);
 }
 
 void PhotoEditor::updateImage() {
   if (!m_isReady || !m_imageLabel)
     return;
 
-  // Actualizar etiquetas
-  if (m_valBrightness)
-    m_valBrightness->setText(QString::number(m_sliderBrightness->value()));
-  if (m_valContrast)
-    m_valContrast->setText(
-        QString::number(m_sliderContrast->value() / 100.0, 'f', 2));
-  if (m_valGamma)
-    m_valGamma->setText(
-        QString::number(m_sliderGamma->value() / 100.0, 'f', 2));
-  if (m_valRed)
-    m_valRed->setText(QString::number(m_sliderRed->value() / 100.0, 'f', 2));
-  if (m_valBlue)
-    m_valBlue->setText(QString::number(m_sliderBlue->value() / 100.0, 'f', 2));
+  m_valBrightness->setText(QString::number(m_sliderBrightness->value()));
+  m_valContrast->setText(
+      QString::number(m_sliderContrast->value() / 100.0, 'f', 2));
+  m_valGamma->setText(QString::number(m_sliderGamma->value() / 100.0, 'f', 2));
+  m_valRed->setText(QString::number(m_sliderRed->value() / 100.0, 'f', 2));
+  m_valBlue->setText(QString::number(m_sliderBlue->value() / 100.0, 'f', 2));
 
-  cv::Mat proc = getProcessedImage();
+  cv::Mat proc = processImage(m_previewSrc);
   if (proc.empty())
     return;
-
-  // Asegurar formato Visual
   cv::cvtColor(proc, proc, cv::COLOR_BGR2RGB);
-  if (proc.depth() == CV_16U)
-    proc.convertTo(proc, CV_8U, 1.0 / 256.0);
+  m_preview = QImage(proc.data, proc.cols, proc.rows, (int)proc.step,
+                     QImage::Format_RGB888)
+                  .copy();
+  m_histogram->setImage(m_preview);
+  showScaled();
+  emit previewChanged();
+}
 
-  // Copia segura a QImage
-  QImage qimg(proc.cols, proc.rows, QImage::Format_RGB888);
-  for (int y = 0; y < proc.rows; ++y) {
-    std::memcpy(qimg.scanLine(y), proc.ptr(y), proc.cols * 3);
-  }
+// La foto ocupa todo el espacio disponible, sin deformarla
+void PhotoEditor::showScaled() {
+  if (m_preview.isNull())
+    return;
+  QSize avail = m_imageLabel->size() - QSize(16, 16);
+  if (avail.width() < 10 || avail.height() < 10)
+    return;
+  m_imageLabel->setPixmap(QPixmap::fromImage(m_preview.scaled(
+      avail, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+}
 
-  QPixmap pix = QPixmap::fromImage(qimg);
-  // Escalar si es muy grande
-  if (pix.width() > 800 || pix.height() > 600) {
-    pix = pix.scaled(800, 600, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-  }
-  m_imageLabel->setPixmap(pix);
+void PhotoEditor::resizeEvent(QResizeEvent *event) {
+  QWidget::resizeEvent(event);
+  showScaled();
+}
+
+QPixmap PhotoEditor::thumbnail(const QSize &size) const {
+  if (m_preview.isNull())
+    return QPixmap();
+  return QPixmap::fromImage(
+      m_preview.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 }
