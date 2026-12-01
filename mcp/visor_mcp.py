@@ -199,7 +199,7 @@ TOOLS = [
                        "user sees it change) and return the new preview. "
                        "Only the given fields change. Ranges: brightness "
                        "-100..100 (0 = none), contrast 0.01..3 (1 = none), "
-                       "gamma 0.01..5 (the app's default is 2.2), red and "
+                       "gamma 0.01..5 (1 = none), red and "
                        "blue 0.5..1.5 (1 = none). Values outside are "
                        "clamped. 'reset' first restores the defaults. "
                        "'rotate' is in quarter turns clockwise (negative = "

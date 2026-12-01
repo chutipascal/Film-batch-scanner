@@ -89,9 +89,9 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
   r3->addWidget(new QLabel("Gamma:"));
   m_sliderGamma = new QSlider(Qt::Horizontal);
   m_sliderGamma->setRange(1, 500);
-  m_sliderGamma->setValue(220);
+  m_sliderGamma->setValue(100); // 1.0 = sin cambio
   r3->addWidget(m_sliderGamma);
-  m_valGamma = new QLabel("220");
+  m_valGamma = new QLabel("1.00");
   r3->addWidget(m_valGamma);
   panelLayout->addLayout(r3);
 
@@ -156,7 +156,7 @@ PhotoEditor::PhotoEditor(cv::Mat originalImage, QString infoText,
 // --- AJUSTES (también los usa el control remoto / MCP) ---
 // Los sliders guardan enteros: contraste, gamma, rojo y azul en centésimas.
 PhotoEditor::Adjustments PhotoEditor::defaultAdjustments() {
-  return {0, 1.0, 2.2, 1.0, 1.0};
+  return {0, 1.0, 1.0, 1.0, 1.0};
 }
 
 PhotoEditor::Adjustments PhotoEditor::adjustments() const {

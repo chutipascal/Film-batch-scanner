@@ -88,7 +88,8 @@ becomes available again.
 Each frame opens in its own tab (`1-3` = strip 1, photo 3; `S2` = slide 2)
 with its own "digital development" controls:
 - **Brightness**, **contrast**, **gamma**, **red (tint)** and
-  **blue (temperature)** controls with real-time preview.
+  **blue (temperature)** controls with real-time preview. They all start at
+  "no change" (gamma 1.0), so a new photo looks exactly as processed.
 - **Rotate** (90° clockwise) and **Mirror** (horizontal flip) buttons.
 - **Save** a single photo with a dialog to choose name and folder.
 - Tabs can be closed to discard unwanted photos.
