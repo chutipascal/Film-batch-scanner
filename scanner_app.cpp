@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
+#include <QFileInfo>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QButtonGroup>
@@ -201,6 +202,19 @@ ScannerApp::ScannerApp() {
   btnSaveSelect->setEnabled(false);
   saveLayout->addWidget(btnSaveSelect);
 
+  chkSaveRaw = new QCheckBox("Also save RAW (TIFF)");
+  chkSaveRaw->setToolTip(
+      "Next to each SCNnnnnnn.jpg, also write SCNnnnnnn.tif: the frame as "
+      "the scanner delivered it, lossless and with the scan's bit depth "
+      "(16-bit if scanned in 16-bit), without levels, dust removal or "
+      "adjustments. Only rotation and mirror are applied.");
+  chkSaveRaw->setChecked(m_wantRaw);
+  connect(chkSaveRaw, &QCheckBox::toggled, this, [this](bool on) {
+    m_wantRaw = on;
+    saveConfig();
+  });
+  saveLayout->addWidget(chkSaveRaw);
+
   mainLayout->addLayout(saveLayout);
 
   lblStatus = new QLabel("Status: Ready");
@@ -254,7 +268,7 @@ void ScannerApp::closeEvent(QCloseEvent *event) {
 // Formato de ~/.bscanner:
 //   línea 1: carpeta de destino (compatible con versiones anteriores)
 //   resto:   clave=valor  (dpi=1200, film=0|1|2, frame=full|half,
-//            depth=8|16, dust=0|1, detect=0|1)
+//            depth=8|16, dust=0|1, detect=0|1, raw=0|1)
 void ScannerApp::loadConfig() {
   m_currentSaveDir =
       QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
@@ -287,6 +301,8 @@ void ScannerApp::loadConfig() {
       m_wantDust = (val == "1");
     else if (key == "detect")
       m_wantDetect = (val != "0");
+    else if (key == "raw")
+      m_wantRaw = (val == "1");
   }
 }
 
@@ -305,6 +321,7 @@ void ScannerApp::saveConfig() {
     out << "depth=" << (m_want16Bit ? 16 : 8) << "\n";
     out << "dust=" << (m_wantDust ? 1 : 0) << "\n";
     out << "detect=" << (m_wantDetect ? 1 : 0) << "\n";
+    out << "raw=" << (m_wantRaw ? 1 : 0) << "\n";
   }
 }
 
@@ -376,7 +393,27 @@ void ScannerApp::saveSinglePhoto() {
       cv::imwrite(fileName.toStdString(), img);
     } catch (...) {
       QMessageBox::critical(this, "Error", "Error while saving.");
+      return;
     }
+  }
+  // RAW al lado, con el mismo nombre y extensión .tif
+  if (chkSaveRaw->isChecked()) {
+    QFileInfo fi(fileName);
+    QString rawPath = QDir(fi.path()).filePath(fi.completeBaseName() + ".tif");
+    if (!writeRaw(senderEditor, rawPath))
+      QMessageBox::warning(this, "Error", "Could not save the RAW file " +
+                                              rawPath);
+  }
+}
+
+bool ScannerApp::writeRaw(PhotoEditor *editor, const QString &path) {
+  const cv::Mat &raw = editor->rawImage();
+  if (raw.empty())
+    return false;
+  try {
+    return cv::imwrite(path.toStdString(), raw);
+  } catch (...) {
+    return false;
   }
 }
 
@@ -396,7 +433,7 @@ void ScannerApp::saveAllSelectDir() {
 
 // Sin diálogos: lo usan el guardado normal y el control remoto
 QStringList ScannerApp::saveAllTo(QDir dir, PhotoEditor *only,
-                                  QString *error) {
+                                  QString *error, bool raw) {
   QStringList saved;
   for (int i = 0; i < tabWidget->count(); ++i) {
     PhotoEditor *editor = qobject_cast<PhotoEditor *>(tabWidget->widget(i));
@@ -423,6 +460,16 @@ QStringList ScannerApp::saveAllTo(QDir dir, PhotoEditor *only,
       break;
     }
     saved << path;
+    if (raw) {
+      // Mismo número que el JPEG: SCNnnnnnn.tif
+      QString rawPath = path.left(path.size() - 4) + ".tif";
+      if (!writeRaw(editor, rawPath)) {
+        if (error)
+          *error = "could not write the RAW file " + rawPath;
+        break;
+      }
+      saved << rawPath;
+    }
   }
   return saved;
 }
@@ -452,7 +499,9 @@ void ScannerApp::performBatchSave(QString targetDirPath) {
   }
 
   QString error;
-  int count = saveAllTo(dir, nullptr, &error).size();
+  int count = saveAllTo(dir, nullptr, &error, chkSaveRaw->isChecked())
+                  .filter(QRegularExpression("\\.jpg$"))
+                  .size();
   if (!error.isEmpty())
     QMessageBox::warning(this, "Error", "Error while saving: " + error);
   QMessageBox::information(
@@ -551,6 +600,8 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
   cv::Mat f;
   photo.convertTo(f, CV_32F,
                   photo.depth() == CV_16U ? 1.0 / 65535.0 : 1.0 / 255.0);
+  // RAW: el fotograma tal cual del escáner (8 o 16 bits), sin procesar
+  cv::Mat raw = photo;
   photo.release();
 
   // Polvo: antes de los niveles, que recortan los extremos donde está. En un
@@ -575,8 +626,10 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
   // 35 mm: el lado largo va a lo largo de la tira, girar para dejarla en
   // horizontal. 120: solo si está en vertical (6x7, 6x9); el 6x4.5 ya está
   // en horizontal y el 6x6 es cuadrado.
-  if (mediumFormat.isEmpty() || f.rows > f.cols)
+  if (mediumFormat.isEmpty() || f.rows > f.cols) {
     cv::rotate(f, f, cv::ROTATE_90_CLOCKWISE);
+    cv::rotate(raw, raw, cv::ROTATE_90_CLOCKWISE);
+  }
   f.convertTo(photo, CV_8U, 255.0);
 
   QString fileName, infoText, tabName;
@@ -596,6 +649,7 @@ void ScannerApp::processAndAddPhoto(cv::Mat photo, int stripNum, int photoNum,
   infoText += QString("  |  %1 x %2 px").arg(photo.cols).arg(photo.rows);
 
   PhotoEditor *editor = new PhotoEditor(photo, infoText, fileName);
+  editor->setRawImage(raw);
   connect(editor, &PhotoEditor::saveRequested, this,
           &ScannerApp::saveSinglePhoto);
   tabWidget->addTab(editor, tabName);

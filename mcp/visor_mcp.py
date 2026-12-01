@@ -158,6 +158,10 @@ TOOLS = [
                 "save_folder": {"type": "string",
                                 "description": "Default folder for saving "
                                                "(must exist)."},
+                "save_raw": {"type": "boolean",
+                             "description": "The app's 'Also save RAW "
+                                            "(TIFF)' checkbox: default for "
+                                            "save_photos."},
             },
         },
         "cmd": "set_settings",
@@ -250,13 +254,20 @@ TOOLS = [
                        "number already in the folder. Saves all open photos, "
                        "or only 'photo'. Uses the default save folder unless "
                        "'folder' is given ('set_default' makes it the new "
-                       "default). Returns the saved paths.",
+                       "default). With 'raw', also writes SCNnnnnnn.tif with "
+                       "the same number: the frame as the scanner delivered "
+                       "it (lossless, 16-bit if scanned in 16-bit, no levels, "
+                       "dust removal or adjustments; rotation and mirror "
+                       "applied). 'raw' defaults to the app's 'Also save RAW' "
+                       "checkbox. Returns the saved paths.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "photo": PHOTO_REF,
                 "folder": {"type": "string"},
                 "set_default": {"type": "boolean", "default": False},
+                "raw": {"type": "boolean",
+                        "description": "Also save the RAW TIFF."},
             },
         },
         "cmd": "save_photos",

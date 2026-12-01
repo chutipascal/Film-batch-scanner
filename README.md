@@ -126,6 +126,15 @@ controls:
 - Photos are numbered sequentially as `SCN000001.jpg`, `SCN000002.jpg`, ...
   continuing from the highest number already in the folder. If `SCN999999`
   is reached, it offers to create an `Archived_<date>` subfolder.
+- **Also save RAW (TIFF)** checkbox: next to each `SCNnnnnnn.jpg`, also
+  writes `SCNnnnnnn.tif` with the same number (also when saving a single
+  photo, next to the chosen file). It holds the frame **as the scanner
+  delivered it**: lossless (LZW), with the scan's bit depth (16 bits per
+  channel if **16-bit color** was on), cropped, and inverted to a positive
+  for negatives, but without levels, dust removal or the editor's
+  adjustments, so it can be developed in another program. Only rotation
+  and mirror (the automatic ones and the editor's) are applied, so it has
+  the same orientation as the JPEG.
 
 ### Remote control for Claude (MCP)
 An MCP server lets Claude (or any MCP client) drive the **running**
@@ -143,11 +152,12 @@ adjustment as Claude makes it.
 | `get_photo` | Selects the photo's tab and returns a preview with its adjustments |
 | `adjust_photo` | Moves the photo's controls (brightness, contrast, gamma, red, blue), rotates, mirrors or resets it, and returns the new preview |
 | `close_photo` | Closes a tab (discards the photo) |
-| `save_photos` | Saves all photos, or one, as `SCNnnnnnn.jpg` to the default or a given folder |
+| `save_photos` | Saves all photos, or one, as `SCNnnnnnn.jpg` to the default or a given folder; with `raw`, also the `SCNnnnnnn.tif` RAW (defaults to the **Also save RAW** checkbox) |
 
 Photos are named like their tabs (`1-3` = strip 1, photo 3; `S2` = slide 2;
 `M1 6x7` = 120 frame 1) or by their 0-based index. In `set_settings`,
-`frame` is `full`, `half` or `medium` (120).
+`frame` is `full`, `half` or `medium` (120), and `save_raw` sets the
+**Also save RAW** checkbox.
 
 How it works:
 - The application listens on a local Unix socket that only your user can
@@ -178,7 +188,7 @@ waiting before the scan ends, raise its tool timeout, e.g. start it with
 The application remembers between sessions, in the `~/.bscanner` file:
 - Destination folder (defaults to the user's Pictures folder).
 - Last resolution (DPI), film type, frame format (`full`, `half` or
-  `medium`), 16-bit, dust removal and frame detection.
+  `medium`), 16-bit, dust removal, frame detection and saving RAW.
 
 ```
 /home/user/Pictures/Negatives
@@ -188,6 +198,7 @@ frame=full
 depth=16
 dust=1
 detect=1
+raw=1
 ```
 
 `film`: 0 = black & white negative, 1 = color negative, 2 = color slide.

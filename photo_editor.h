@@ -19,6 +19,12 @@ public:
   QString infoText() const { return m_infoText; }
   cv::Size imageSize() const { return m_originalMat.size(); }
 
+  // Fotograma tal cual del escáner (sin niveles, polvo ni ajustes), con la
+  // profundidad del escaneo (8 o 16 bits). Rotar y espejo también se le
+  // aplican, para que salga orientado igual que la foto.
+  void setRawImage(const cv::Mat &raw) { m_rawMat = raw; }
+  const cv::Mat &rawImage() const { return m_rawMat; }
+
   // Ajustes actuales en las unidades que muestra la interfaz:
   // brightness -100..100, contrast 0.01..3, gamma 0.01..5, red/blue 0.5..1.5
   struct Adjustments {
@@ -43,6 +49,7 @@ private slots:
 
 private:
   cv::Mat m_originalMat;
+  cv::Mat m_rawMat;
   QString m_fileName;
   QString m_infoText;
   bool m_isReady;

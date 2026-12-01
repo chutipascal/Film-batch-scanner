@@ -180,6 +180,8 @@ void PhotoEditor::rotateRight() {
   cv::Mat tmp;
   cv::rotate(m_originalMat, tmp, cv::ROTATE_90_CLOCKWISE);
   m_originalMat = tmp;
+  if (!m_rawMat.empty())
+    cv::rotate(m_rawMat, m_rawMat, cv::ROTATE_90_CLOCKWISE);
   updateImage();
 }
 
@@ -189,6 +191,8 @@ void PhotoEditor::flipMirror() {
   cv::Mat tmp;
   cv::flip(m_originalMat, tmp, 1);
   m_originalMat = tmp;
+  if (!m_rawMat.empty())
+    cv::flip(m_rawMat, m_rawMat, 1);
   updateImage();
 }
 

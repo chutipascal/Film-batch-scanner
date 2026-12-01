@@ -45,8 +45,12 @@ private:
   void performBatchSave(QString targetDir);
   QString getNextFileName(const QDir &dir, bool &limitReached);
   // Guarda las fotos indicadas (todas si 'only' es nulo) con la numeración
-  // SCNnnnnnn.jpg, sin diálogos. Devuelve las rutas guardadas.
-  QStringList saveAllTo(QDir dir, PhotoEditor *only, QString *error);
+  // SCNnnnnnn.jpg, sin diálogos. raw: además SCNnnnnnn.tif con el fotograma
+  // tal cual del escáner. Devuelve las rutas guardadas.
+  QStringList saveAllTo(QDir dir, PhotoEditor *only, QString *error,
+                        bool raw);
+  // Guarda el RAW (TIFF) de una foto; falso si no tiene o no se pudo
+  static bool writeRaw(PhotoEditor *editor, const QString &path);
 
   // --- CONTROL REMOTO (MCP), ver remote_commands.cpp ---
   void handleRemote(const QString &cmd, const QJsonObject &args,
@@ -119,6 +123,7 @@ private:
   bool m_want16Bit = false; // preferencia del usuario (aunque esté en gris)
   bool m_wantDust = false;
   bool m_wantDetect = true;
+  bool m_wantRaw = false; // guardar también el RAW (TIFF)
   SaneScanner scanner;
   ScanCaps m_caps = ScanCaps::defaults();
 
@@ -142,6 +147,7 @@ private:
 
   QPushButton *btnSaveAuto;
   QPushButton *btnSaveSelect;
+  QCheckBox *chkSaveRaw;
 
   QComboBox *cmbDpi;
   QComboBox *cmbFilmType;

@@ -52,6 +52,7 @@ QJsonObject ScannerApp::remoteSettings() const {
   s["dust"] = checkState(chkDust, m_wantDust);
   s["detect"] = checkState(chkDetect, m_wantDetect);
   s["save_folder"] = m_currentSaveDir;
+  s["save_raw"] = chkSaveRaw->isChecked();
   QJsonArray dpis;
   for (int r : m_caps.resolutions)
     dpis.append(r);
@@ -221,6 +222,9 @@ QString ScannerApp::remoteSetSettings(const QJsonObject &args,
     }
   }
   updateOptionStates();
+
+  if (args.contains("save_raw"))
+    chkSaveRaw->setChecked(args["save_raw"].toBool()); // la señal lo guarda
 
   if (args.contains("save_folder")) {
     m_currentSaveDir = QDir(args["save_folder"].toString()).absolutePath();
@@ -418,7 +422,10 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
       saveConfig();
     }
     QString err;
-    QStringList saved = saveAllTo(dir, only, &err);
+    // raw: lo pedido, o lo que diga la casilla de la app
+    bool raw = args.contains("raw") ? args["raw"].toBool()
+                                    : chkSaveRaw->isChecked();
+    QStringList saved = saveAllTo(dir, only, &err, raw);
     lblStatus->setText(QString("Saved %1 photos to %2")
                            .arg(saved.size())
                            .arg(dir.absolutePath()));
