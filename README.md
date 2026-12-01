@@ -146,6 +146,15 @@ controls:
   adjustments, so it can be developed in another program. Only rotation
   and mirror (the automatic ones and the editor's) are applied, so it has
   the same orientation as the JPEG.
+- **OPEN IN...** menu: sends the active photo to **RawTherapee** or
+  **darktable** (an entry is greyed out if that program is not installed).
+  The photo's RAW is saved as `SCNnnnnnn.tif` in the save folder, with the
+  usual numbering, and opened in that program, which keeps its own
+  development (`.pp3`, `.xmp`) next to it. The save folder is used instead
+  of a temporary folder also because darktable installed as a snap can only
+  open files inside your home folder.
+- Numbering takes both `.jpg` and `.tif` files into account, so a RAW sent
+  to RawTherapee or darktable keeps its number.
 
 ### Remote control for Claude (MCP)
 An MCP server lets Claude (or any MCP client) drive the **running**
@@ -160,10 +169,11 @@ adjustment as Claude makes it.
 | `set_settings` | Film type, DPI, frame format, 16-bit, dust removal, frame detection, save folder (through the same controls; greyed-out options are remembered and reported in `warnings`) |
 | `scan` | Same as **Strip 1**, **Strip 2** or **SCAN ... (All)** / **SCAN SLIDES**; waits until the photos are ready |
 | `list_photos` | Open photos (tabs) with their size and adjustments |
-| `get_photo` | Selects the photo's tab and returns a preview with its adjustments |
+| `get_photo` | Selects the photo's tab and returns a preview: `version` `processed` (default, as shown in the app) or `raw` (the frame as the scanner delivered it, unprocessed; shown in 8 bits) |
 | `adjust_photo` | Moves the photo's controls (brightness, contrast, gamma, red, blue), rotates, mirrors or resets it, and returns the new preview |
 | `close_photo` | Closes a tab (discards the photo) |
 | `save_photos` | Saves all photos, or one, as `SCNnnnnnn.jpg` to the default or a given folder; with `raw`, also the `SCNnnnnnn.tif` RAW (defaults to the **Also save RAW** checkbox) |
+| `open_in_editor` | Same as **OPEN IN...**: saves the active photo (or `photo`) as `SCNnnnnnn.tif` and opens it in `rawtherapee` or `darktable`; `version` `raw` (default, 16-bit if scanned so) or `processed` (with levels, dust removal and adjustments, 8-bit) |
 
 Photos are named like their tabs (`1-3` = strip 1, photo 3; `S2` = slide 2;
 `M1 6x7` = 120 frame 1) or by their 0-based index. In `set_settings`,
@@ -251,8 +261,8 @@ make
 
 This produces the `visor_v600` executable in the project directory.
 
-The `Makefile` does not track header dependencies: after changing a `.h`
-file, rebuild everything with `make clean && make`.
+The `Makefile` tracks header dependencies (`-MMD -MP`, one `.d` file per
+object), so changing a `.h` file rebuilds everything that includes it.
 
 To remove the build artifacts:
 

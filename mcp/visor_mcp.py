@@ -198,11 +198,21 @@ TOOLS = [
     {
         "name": "get_photo",
         "description": "Show a photo in the app (selects its tab) and return "
-                       "a preview with its current adjustments applied, "
-                       "plus its details.",
+                       "a preview of it plus its details. version "
+                       "'processed' (default): as shown in the app, with "
+                       "levels, dust removal and its current adjustments. "
+                       "version 'raw': the frame as the scanner delivered "
+                       "it, without any processing (flat, low contrast; "
+                       "shown in 8 bits even if the RAW is 16-bit, see "
+                       "raw_bit_depth).",
         "inputSchema": {
             "type": "object",
-            "properties": {"photo": PHOTO_REF, "max_size": MAX_SIZE},
+            "properties": {
+                "photo": PHOTO_REF,
+                "version": {"type": "string", "enum": ["processed", "raw"],
+                            "default": "processed"},
+                "max_size": MAX_SIZE,
+            },
             "required": ["photo"],
         },
         "cmd": "get_photo",
@@ -275,6 +285,31 @@ TOOLS = [
         "timeout": 600,
     },
 ]
+TOOLS.append({
+    "name": "open_in_editor",
+    "description": "Open a photo in RawTherapee or darktable: it is saved "
+                   "as SCNnnnnnn.tif (lossless) in the app's save folder, "
+                   "with the usual numbering, and opened in that program. "
+                   "version 'raw' (default): the frame as the scanner "
+                   "delivered it, 16-bit if scanned in 16-bit, without "
+                   "levels, dust removal or adjustments (for developing "
+                   "there). version 'processed': the photo as shown in the "
+                   "app, with levels, dust removal and the editor's "
+                   "adjustments (8-bit). Uses the active photo unless "
+                   "'photo' is given (then it is selected in the app). "
+                   "Returns the file path.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "app": {"type": "string", "enum": ["rawtherapee", "darktable"]},
+            "photo": PHOTO_REF,
+            "version": {"type": "string", "enum": ["raw", "processed"],
+                        "default": "raw"},
+        },
+        "required": ["app"],
+    },
+    "cmd": "open_in_editor",
+})
 TOOLS_BY_NAME = {t["name"]: t for t in TOOLS}
 
 

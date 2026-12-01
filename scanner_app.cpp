@@ -10,6 +10,8 @@
 #include <QDebug>
 #include <QFile>
 #include <QFileInfo>
+#include <QMenu>
+#include <QProcess>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QButtonGroup>
@@ -215,6 +217,44 @@ ScannerApp::ScannerApp() {
   });
   saveLayout->addWidget(chkSaveRaw);
 
+  // Enviar la foto activa (su RAW) a un programa de revelado
+  btnOpenIn = new QToolButton();
+  btnOpenIn->setText("OPEN IN...");
+  btnOpenIn->setToolTip(
+      "Save the active photo's RAW (the frame as the scanner delivered it) "
+      "as SCNnnnnnn.tif in the save folder and open it in RawTherapee or "
+      "darktable.");
+  btnOpenIn->setPopupMode(QToolButton::InstantPopup);
+  btnOpenIn->setStyleSheet(
+      "QToolButton { background-color: #5C6BC0; color: white; font-weight: "
+      "bold; padding: 10px; border-radius: 5px; }");
+  QMenu *openMenu = new QMenu(btnOpenIn);
+  struct {
+    const char *label, *app;
+  } editors[] = {{"RawTherapee", "rawtherapee"}, {"darktable", "darktable"}};
+  for (auto &ed : editors) {
+    QString app = ed.app, label = ed.label;
+    QAction *act = openMenu->addAction(label);
+    if (editorExecutable(app).isEmpty()) {
+      act->setEnabled(false);
+      act->setText(label + " (not installed)");
+    }
+    connect(act, &QAction::triggered, this, [this, app, label]() {
+      QString path;
+      QString err = sendToEditor(tabWidget->currentIndex(), app, &path);
+      if (err.isEmpty()) {
+        lblStatus->setText(QString("Sent %1 to %2")
+                               .arg(QFileInfo(path).fileName(), label));
+        lblStatus->setStyleSheet("color: green; font-weight: bold;");
+      } else {
+        QMessageBox::warning(this, "Open in " + label, err);
+      }
+    });
+  }
+  btnOpenIn->setMenu(openMenu);
+  btnOpenIn->setEnabled(false);
+  saveLayout->addWidget(btnOpenIn);
+
   mainLayout->addLayout(saveLayout);
 
   lblStatus = new QLabel("Status: Ready");
@@ -333,6 +373,7 @@ void ScannerApp::closeTab(int index) {
   if (tabWidget->count() == 0) {
     btnSaveAuto->setEnabled(false);
     btnSaveSelect->setEnabled(false);
+    btnOpenIn->setEnabled(false);
   }
 }
 
@@ -350,12 +391,14 @@ void ScannerApp::clearTabs() {
 QString ScannerApp::getNextFileName(const QDir &dir, bool &limitReached) {
   limitReached = false;
   QStringList filters;
-  filters << "SCN*.jpg";
+  // También los .tif: un RAW enviado a un programa de revelado ocupa su
+  // número aunque no tenga JPEG
+  filters << "SCN*.jpg" << "SCN*.tif";
   dir.refresh();
   QStringList files = dir.entryList(filters, QDir::Files);
 
   int maxNum = 0;
-  QRegularExpression re("SCN(\\d+)\\.jpg");
+  QRegularExpression re("^SCN(\\d+)\\.(jpg|tif)$");
   for (const QString &file : files) {
     QRegularExpressionMatch match = re.match(file);
     if (match.hasMatch()) {
@@ -404,6 +447,56 @@ void ScannerApp::saveSinglePhoto() {
       QMessageBox::warning(this, "Error", "Could not save the RAW file " +
                                               rawPath);
   }
+}
+
+QString ScannerApp::editorExecutable(const QString &app) {
+  QString exe = QStandardPaths::findExecutable(app);
+  // Instalado como snap y lanzado sin /snap/bin en el PATH
+  if (exe.isEmpty() && QFileInfo::exists("/snap/bin/" + app))
+    exe = "/snap/bin/" + app;
+  return exe;
+}
+
+QString ScannerApp::sendToEditor(int index, const QString &app,
+                                 QString *path, bool processed) {
+  PhotoEditor *e = qobject_cast<PhotoEditor *>(tabWidget->widget(index));
+  if (!e)
+    return "there is no photo selected";
+  QString exe = editorExecutable(app);
+  if (exe.isEmpty())
+    return app + " is not installed";
+  if (!processed && e->rawImage().empty())
+    return "this photo has no RAW image";
+  // En la carpeta de guardado (no en /tmp): el programa guarda su revelado
+  // al lado, y darktable como snap solo puede abrir ficheros de la carpeta
+  // personal
+  QDir dir(m_currentSaveDir);
+  if (!dir.exists())
+    return "the save folder does not exist: " + m_currentSaveDir;
+  bool limit = false;
+  QString name = getNextFileName(dir, limit);
+  if (limit)
+    return "numbering limit (SCN999999) reached in " + dir.absolutePath();
+  QString tif = dir.filePath(name.left(name.size() - 4) + ".tif");
+  bool ok;
+  if (processed) {
+    // La foto como se ve en la pestaña (niveles, polvo, ajustes), sin pérdida
+    cv::Mat img = e->getProcessedImage();
+    try {
+      ok = !img.empty() && cv::imwrite(tif.toStdString(), img);
+    } catch (...) {
+      ok = false;
+    }
+  } else {
+    ok = writeRaw(e, tif);
+  }
+  if (!ok)
+    return "could not write " + tif;
+  if (!QProcess::startDetached(exe, {tif}))
+    return QString("saved %1, but could not start %2").arg(tif, exe);
+  if (path)
+    *path = tif;
+  return QString();
 }
 
 bool ScannerApp::writeRaw(PhotoEditor *editor, const QString &path) {
@@ -838,6 +931,7 @@ void ScannerApp::setBusy(bool busy) {
   bool canSave = !busy && tabWidget->count() > 0;
   btnSaveAuto->setEnabled(canSave);
   btnSaveSelect->setEnabled(canSave);
+  btnOpenIn->setEnabled(canSave);
 }
 
 // --- DETECCIÓN DEL ESCÁNER ---

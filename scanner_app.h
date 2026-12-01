@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QTabWidget>
+#include <QToolButton>
 #include <QWidget>
 #include <vector>
 
@@ -52,6 +53,15 @@ private:
   // Guarda el RAW (TIFF) de una foto; falso si no tiene o no se pudo
   static bool writeRaw(PhotoEditor *editor, const QString &path);
 
+  // Programas externos de revelado a los que se puede enviar una foto
+  // ("rawtherapee", "darktable"). Ruta del ejecutable o vacío.
+  static QString editorExecutable(const QString &app);
+  // Guarda el RAW de la foto 'index' (o, con 'processed', la foto ya
+  // procesada con sus ajustes) como SCNnnnnnn.tif en la carpeta de guardado
+  // y lo abre con 'app'. Devuelve el error (vacío = bien).
+  QString sendToEditor(int index, const QString &app, QString *path,
+                       bool processed = false);
+
   // --- CONTROL REMOTO (MCP), ver remote_commands.cpp ---
   void handleRemote(const QString &cmd, const QJsonObject &args,
                     RemoteControl::Reply reply);
@@ -61,7 +71,9 @@ private:
   QJsonObject photoInfo(int index) const;
   QJsonArray photoList() const;
   int findPhoto(const QJsonValue &ref, QString *error) const;
-  QString photoJpegBase64(PhotoEditor *editor, int maxSize) const;
+  // Vista previa JPEG de la foto procesada o, con raw, de su RAW
+  QString photoJpegBase64(PhotoEditor *editor, int maxSize,
+                          bool raw = false) const;
   // Respuestas remotas pendientes de que termine un escaneo / detección
   void finishRemoteScan(const QString &error, const QString &note);
   void finishRemoteDetect();
@@ -148,6 +160,7 @@ private:
   QPushButton *btnSaveAuto;
   QPushButton *btnSaveSelect;
   QCheckBox *chkSaveRaw;
+  QToolButton *btnOpenIn;
 
   QComboBox *cmbDpi;
   QComboBox *cmbFilmType;

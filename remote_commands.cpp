@@ -4,6 +4,7 @@
 
 #include "photo_editor.h"
 #include "scanner_app.h"
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QSet>
 #include <opencv2/imgcodecs.hpp>
@@ -137,8 +138,21 @@ int ScannerApp::findPhoto(const QJsonValue &ref, QString *error) const {
   return -1;
 }
 
-QString ScannerApp::photoJpegBase64(PhotoEditor *editor, int maxSize) const {
-  cv::Mat img = editor->getProcessedImage();
+QString ScannerApp::photoJpegBase64(PhotoEditor *editor, int maxSize,
+                                    bool raw) const {
+  cv::Mat img;
+  if (raw) {
+    // El RAW tal cual del escáner, pasado a 8 bits solo para la vista previa
+    const cv::Mat &r = editor->rawImage();
+    if (r.empty())
+      return QString();
+    if (r.depth() == CV_16U)
+      r.convertTo(img, CV_8U, 1.0 / 257.0);
+    else
+      img = r.clone();
+  } else {
+    img = editor->getProcessedImage();
+  }
   if (img.empty())
     return QString();
   maxSize = std::max(64, std::min(maxSize, 4096));
@@ -378,9 +392,23 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
 
     QJsonObject r = photoInfo(idx);
     if (cmd == "get_photo" || args["include_image"].toBool(true)) {
-      QString b64 = photoJpegBase64(e, args["max_size"].toInt(1024));
+      // version: "processed" (como se ve en la pestaña) o "raw" (sin procesar)
+      QString version = args["version"].toString("processed");
+      if (version != "processed" && version != "raw") {
+        reply({}, "version must be processed or raw");
+        return;
+      }
+      bool raw = (version == "raw");
+      if (raw && e->rawImage().empty()) {
+        reply({}, "this photo has no RAW image");
+        return;
+      }
+      QString b64 = photoJpegBase64(e, args["max_size"].toInt(1024), raw);
       if (!b64.isEmpty()) {
         r["image_jpeg_base64"] = b64;
+        r["image_version"] = version;
+        if (raw)
+          r["raw_bit_depth"] = e->rawImage().depth() == CV_16U ? 16 : 8;
       }
     }
     reply(r, "");
@@ -438,10 +466,49 @@ void ScannerApp::handleRemote(const QString &cmd, const QJsonObject &args,
                                  .arg(err)
                                  .arg(saved.size()));
 
+  } else if (cmd == "open_in_editor") {
+    // La foto indicada o la activa; su RAW se guarda como SCNnnnnnn.tif en
+    // la carpeta de guardado y se abre en el programa
+    QString app = args["app"].toString();
+    if (app != "rawtherapee" && app != "darktable") {
+      reply({}, "app must be rawtherapee or darktable");
+      return;
+    }
+    int idx = tabWidget->currentIndex();
+    if (args.contains("photo")) {
+      QString err;
+      idx = findPhoto(args["photo"], &err);
+      if (idx < 0) {
+        reply({}, err);
+        return;
+      }
+      tabWidget->setCurrentIndex(idx);
+    }
+    QString version = args["version"].toString("raw");
+    if (version != "raw" && version != "processed") {
+      reply({}, "version must be raw or processed");
+      return;
+    }
+    QString path;
+    QString err = sendToEditor(idx, app, &path, version == "processed");
+    if (!err.isEmpty()) {
+      reply({}, err);
+      return;
+    }
+    lblStatus->setText(QString("Sent %1 to %2")
+                           .arg(QFileInfo(path).fileName(), app));
+    lblStatus->setStyleSheet("color: green; font-weight: bold;");
+    reply({{"photo", tabWidget->tabText(idx)},
+           {"file", path},
+           {"app", app},
+           {"version", version}},
+          "");
+
   } else {
     reply({}, "unknown command '" + cmd +
                   "'; available: ping, get_status, get_settings, "
                   "set_settings, detect_scanner, scan, list_photos, "
-                  "get_photo, adjust_photo, close_photo, save_photos");
+                  "get_photo, adjust_photo, close_photo, save_photos, "
+                  "open_in_editor");
   }
 }

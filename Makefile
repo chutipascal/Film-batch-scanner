@@ -24,6 +24,11 @@ OBJECTS = $(SOURCES:.cpp=.o)
 MOC_SOURCES = $(HEADERS_MOC:%.h=moc_%.cpp)
 MOC_OBJECTS = $(MOC_SOURCES:.cpp=.o)
 
+# Dependencias de cabeceras: al compilar, -MMD escribe en cada .d las
+# cabeceras que usa ese .o (y -MP evita errores si se borra una), así que
+# tocar un .h recompila todo lo que lo incluye.
+DEPS = $(OBJECTS:.o=.d) $(MOC_OBJECTS:.o=.d)
+
 # --- REGLAS ---
 
 all: $(TARGET)
@@ -36,7 +41,7 @@ $(TARGET): $(OBJECTS) $(MOC_OBJECTS)
 # 2. Compilar .cpp normales a .o
 %.o: %.cpp
 	@echo "Compilando $<..."
-	$(CXX) -c $(CXXFLAGS) $< -o $@
+	$(CXX) -c $(CXXFLAGS) -MMD -MP $< -o $@
 
 # 3. Generar archivos moc_*.cpp a partir de headers .h
 moc_%.cpp: %.h
@@ -45,4 +50,13 @@ moc_%.cpp: %.h
 
 # Limpieza
 clean:
-	rm -f $(TARGET) $(OBJECTS) $(MOC_SOURCES) $(MOC_OBJECTS)
+	rm -f $(TARGET) $(OBJECTS) $(MOC_SOURCES) $(MOC_OBJECTS) $(DEPS)
+
+.PHONY: all clean
+
+# Conservar los moc_*.cpp (si make los borra como intermedios, las
+# dependencias los vuelven a pedir y se reenlaza siempre)
+.SECONDARY: $(MOC_SOURCES)
+
+# Cargar las dependencias generadas (no existen hasta la primera compilación)
+-include $(DEPS)
