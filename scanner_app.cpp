@@ -731,7 +731,11 @@ void ScannerApp::updateOptionStates() {
 
   // Polvo: a baja resolución las motas no se distinguen del detalle
   QString whyDust;
-  if (dpi < kMinDustDpi)
+  if (slides)
+    whyDust = "Dust removal only works on negatives: on slides dust is no "
+              "darker than the deepest shadows, so it can't be told apart "
+              "from them.";
+  else if (dpi < kMinDustDpi)
     whyDust = QString("Dust removal needs at least %1 dpi (best from 1600 dpi).")
                   .arg(kMinDustDpi);
   {
@@ -741,8 +745,8 @@ void ScannerApp::updateOptionStates() {
     chkDust->setToolTip(
         whyDust.isEmpty()
             ? "Remove dust specks from each photo (heuristic: only specks "
-              "brighter (negatives) / darker (slides) than anything the film "
-              "can produce; faint dust and scratches stay). Slower."
+              "brighter than anything the negative can produce; faint dust "
+              "and scratches stay). Slower."
             : whyDust);
   }
 

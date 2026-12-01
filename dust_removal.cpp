@@ -18,6 +18,61 @@ float percentile(const cv::Mat &m, double p) {
   std::nth_element(v.begin(), v.begin() + k, v.end());
   return v[k];
 }
+
+// Percentil p de los píxeles de m (CV_32FC1) donde mask (CV_8U) es 0
+float percentileOutside(const cv::Mat &m, const cv::Mat &mask, double p) {
+  std::vector<float> v;
+  v.reserve(m.total());
+  for (int y = 0; y < m.rows; ++y) {
+    const float *a = m.ptr<float>(y);
+    const uchar *b = mask.ptr<uchar>(y);
+    for (int x = 0; x < m.cols; ++x)
+      if (!b[x])
+        v.push_back(a[x]);
+  }
+  if (v.empty())
+    return percentile(m, p);
+  size_t k = (size_t)std::lround(p / 100.0 * (v.size() - 1));
+  std::nth_element(v.begin(), v.begin() + k, v.end());
+  return v[k];
+}
+
+// Zona a ignorar: restos de portanegativos (o de marco de diapositiva) que
+// tocan el borde del recorte, más una franja de r píxeles en todo el borde,
+// todo ensanchado 2r. También son más claros (negativos) / oscuros
+// (diapositivas) que la imagen, y si no se quitan suben el umbral o se
+// toman por polvo. (Como film-frames.py de sane-epv600.)
+cv::Mat edgeMask(const cv::Mat &Y, bool bright, int r) {
+  cv::Mat holderish = bright ? (Y > 0.92f) : (Y < 0.06f);
+  cv::Mat lab;
+  int n = cv::connectedComponents(holderish, lab, 4, CV_32S);
+  std::vector<uchar> touches(n, 0);
+  for (int x = 0; x < lab.cols; ++x) {
+    touches[lab.at<int>(0, x)] = 255;
+    touches[lab.at<int>(lab.rows - 1, x)] = 255;
+  }
+  for (int y = 0; y < lab.rows; ++y) {
+    touches[lab.at<int>(y, 0)] = 255;
+    touches[lab.at<int>(y, lab.cols - 1)] = 255;
+  }
+  touches[0] = 0; // el fondo (no portanegativos) no cuenta
+  cv::Mat edge(Y.size(), CV_8U);
+  for (int y = 0; y < lab.rows; ++y) {
+    const int *l = lab.ptr<int>(y);
+    uchar *e = edge.ptr<uchar>(y);
+    for (int x = 0; x < lab.cols; ++x)
+      e[x] = touches[l[x]];
+  }
+  int ry = std::min(r, Y.rows), rx = std::min(r, Y.cols);
+  edge.rowRange(0, ry).setTo(255);
+  edge.rowRange(Y.rows - ry, Y.rows).setTo(255);
+  edge.colRange(0, rx).setTo(255);
+  edge.colRange(Y.cols - rx, Y.cols).setTo(255);
+  cv::dilate(edge, edge,
+             cv::getStructuringElement(cv::MORPH_CROSS, cv::Size(3, 3)),
+             cv::Point(-1, -1), 2 * r);
+  return edge;
+}
 } // namespace
 
 cv::Mat removeDust(const cv::Mat &frame, double dpi, bool bright,
@@ -34,12 +89,14 @@ cv::Mat removeDust(const cv::Mat &frame, double dpi, bool bright,
   // th: contraste local (top-hat) del tamaño de una mota.
   cv::Mat k = cv::getStructuringElement(cv::MORPH_RECT,
                                         cv::Size(2 * r + 1, 2 * r + 1));
+  // El percentil y las semillas, sin los restos de portanegativos del borde
+  cv::Mat edge = edgeMask(Y, bright, r);
   cv::Mat seeds, th;
   if (bright) {
-    seeds = Y > percentile(Y, 99.9) + kDustMargin;
+    seeds = (Y > percentileOutside(Y, edge, 99.9) + kDustMargin) & ~edge;
     cv::morphologyEx(Y, th, cv::MORPH_TOPHAT, k);
   } else {
-    seeds = Y < percentile(Y, 0.1) - kDustMargin;
+    seeds = (Y < percentileOutside(Y, edge, 0.1) - kDustMargin) & ~edge;
     cv::morphologyEx(Y, th, cv::MORPH_BLACKHAT, k);
   }
   if (!cv::countNonZero(seeds))

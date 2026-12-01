@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Icono de visor_v600: un escáner que se come una tira de negativos -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef1f5"/>
+      <stop offset="1" stop-color="#a9b2be"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f9fb"/>
+      <stop offset="1" stop-color="#c3cbd5"/>
+    </linearGradient>
+    <linearGradient id="mouth" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7a1520"/>
+      <stop offset="1" stop-color="#2a0408"/>
+    </linearGradient>
+    <linearGradient id="film" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8943a"/>
+      <stop offset="1" stop-color="#b5601c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#b9f6ff"/>
+      <stop offset="1" stop-color="#29b6f6"/>
+    </radialGradient>
+  </defs>
+
+  <!-- sombra -->
+  <ellipse cx="128" cy="226" rx="104" ry="10" fill="#000" opacity="0.18"/>
+
+  <!-- boca (interior oscuro entre la tapa abierta y el cuerpo) -->
+  <polygon points="34,140 226,140 204,52" fill="url(#mouth)"/>
+  <!-- lengua -->
+  <path d="M70,140 C100,118 150,116 190,132 L196,140 Z" fill="#d9465a"/>
+
+  <!-- tira de negativos entrando en la boca -->
+  <g transform="rotate(-10 180 116)">
+    <rect x="96" y="96" width="190" height="42" rx="3" fill="url(#film)" stroke="#7a3d10" stroke-width="2"/>
+    <!-- fotogramas -->
+    <g fill="#4a2208" opacity="0.85">
+      <rect x="104" y="106" width="34" height="22" rx="2"/>
+      <rect x="144" y="106" width="34" height="22" rx="2"/>
+      <rect x="184" y="106" width="34" height="22" rx="2"/>
+      <rect x="224" y="106" width="34" height="22" rx="2"/>
+      <rect x="264" y="106" width="34" height="22" rx="2"/>
+    </g>
+    <!-- un toque de imagen en los fotogramas -->
+    <g fill="#f3c27a" opacity="0.55">
+      <circle cx="126" cy="114" r="4"/>
+      <path d="M186,126 l10,-10 l8,6 l12,-12 v18 z"/>
+      <circle cx="246" cy="114" r="4"/>
+    </g>
+    <!-- perforaciones -->
+    <g fill="#fff3e0">
+      <rect x="102" y="99" width="7" height="5" rx="1.5"/><rect x="116" y="99" width="7" height="5" rx="1.5"/>
+      <rect x="130" y="99" width="7" height="5" rx="1.5"/><rect x="144" y="99" width="7" height="5" rx="1.5"/>
+      <rect x="158" y="99" width="7" height="5" rx="1.5"/><rect x="172" y="99" width="7" height="5" rx="1.5"/>
+      <rect x="186" y="99" width="7" height="5" rx="1.5"/><rect x="200" y="99" width="7" height="5" rx="1.5"/>
+      <rect x="214" y="99" width="7" height="5" rx="1.5"/><rect x="228" y="99" width="7" height="5" rx="1.5"/>
+      <rect x="242" y="99" width="7" height="5" rx="1.5"/><rect x="256" y="99" width="7" height="5" rx="1.5"/>
+      <rect x="102" y="130" width="7" height="5" rx="1.5"/><rect x="116" y="130" width="7" height="5" rx="1.5"/>
+      <rect x="130" y="130" width="7" height="5" rx="1.5"/><rect x="144" y="130" width="7" height="5" rx="1.5"/>
+      <rect x="158" y="130" width="7" height="5" rx="1.5"/><rect x="172" y="130" width="7" height="5" rx="1.5"/>
+      <rect x="186" y="130" width="7" height="5" rx="1.5"/><rect x="200" y="130" width="7" height="5" rx="1.5"/>
+      <rect x="214" y="130" width="7" height="5" rx="1.5"/><rect x="228" y="130" width="7" height="5" rx="1.5"/>
+      <rect x="242" y="130" width="7" height="5" rx="1.5"/><rect x="256" y="130" width="7" height="5" rx="1.5"/>
+    </g>
+  </g>
+
+  <!-- dientes de abajo, mordiendo la tira -->
+  <g fill="#ffffff" stroke="#8d97a3" stroke-width="1.5" stroke-linejoin="round">
+    <polygon points="60,141 70,126 80,141"/>
+    <polygon points="84,141 94,126 104,141"/>
+    <polygon points="108,141 118,126 128,141"/>
+    <polygon points="132,141 142,126 152,141"/>
+    <polygon points="156,141 166,126 176,141"/>
+    <polygon points="180,141 190,126 200,141"/>
+  </g>
+
+  <!-- cuerpo del escáner -->
+  <rect x="24" y="138" width="208" height="78" rx="14" fill="url(#body)" stroke="#5b6573" stroke-width="4"/>
+  <!-- luz de lectura -->
+  <rect x="42" y="184" width="124" height="9" rx="4.5" fill="url(#glow)"/>
+  <!-- piloto -->
+  <circle cx="206" cy="188" r="7" fill="#66bb6a" stroke="#2e7d32" stroke-width="2"/>
+  <!-- rejilla -->
+  <g stroke="#8d97a3" stroke-width="3" stroke-linecap="round">
+    <line x1="178" y1="203" x2="222" y2="203"/>
+  </g>
+
+  <!-- tapa abierta (bisagra atrás a la izquierda) -->
+  <g transform="rotate(-28 30 138)">
+    <!-- dientes de arriba -->
+    <g fill="#ffffff" stroke="#8d97a3" stroke-width="1.5" stroke-linejoin="round">
+      <polygon points="84,137 94,152 104,137"/>
+      <polygon points="108,137 118,152 128,137"/>
+      <polygon points="132,137 142,152 152,137"/>
+      <polygon points="156,137 166,152 176,137"/>
+      <polygon points="180,137 190,152 200,137"/>
+      <polygon points="204,137 214,152 224,137"/>
+    </g>
+    <rect x="24" y="112" width="208" height="28" rx="11" fill="url(#lid)" stroke="#5b6573" stroke-width="4"/>
+    <!-- ojos -->
+    <g stroke="#3d4550" stroke-width="3">
+      <circle cx="148" cy="100" r="17" fill="#ffffff"/>
+      <circle cx="190" cy="100" r="17" fill="#ffffff"/>
+    </g>
+    <!-- pupilas mirando la tira -->
+    <circle cx="153" cy="108" r="7.5" fill="#1b1f24"/>
+    <circle cx="195" cy="108" r="7.5" fill="#1b1f24"/>
+    <circle cx="150" cy="105" r="2.5" fill="#ffffff"/>
+    <circle cx="192" cy="105" r="2.5" fill="#ffffff"/>
+  </g>
+</svg>

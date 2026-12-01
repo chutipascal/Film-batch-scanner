@@ -151,7 +151,8 @@ TOOLS = [
                 "depth16": {"type": "boolean",
                             "description": "Scan with 16 bits per channel."},
                 "dust": {"type": "boolean",
-                         "description": "Remove dust specks (>= 800 dpi)."},
+                         "description": "Remove dust specks: negatives only "
+                                        "(not slides), >= 800 dpi."},
                 "detect": {"type": "boolean",
                            "description": "Auto-detect frames (always on "
                                           "for slides)."},

@@ -63,7 +63,8 @@ Options that cannot be used with the current settings are greyed out; the
 tooltip says why:
 - **16-bit color**: greyed out if the driver does not offer 16 bits at the
   selected resolution, or if a 16-bit scan would not fit in memory.
-- **Remove dust**: greyed out below 800 dpi.
+- **Remove dust**: greyed out for slides (also 120 slide film) and below
+  800 dpi.
 - **Auto-detect frames**: always on (greyed out) for slides and 120 film,
   which have no fixed positions.
 - **Strip 1 / Strip 2**: greyed out for slides and 120 film (the whole
@@ -88,16 +89,26 @@ becomes available again.
   is a port of `detect()` from `scripts/film-frames.py` in `sane-epv600`,
   run on a 400 dpi copy of the scan so it stays fast at any resolution. For
   slides the film-base search is skipped, so a uniform sky is not mistaken
-  for the gap between frames. If no frame is found in a negative scan (or
+  for the gap between frames. Differences with the script that make it more
+  robust on low-contrast scans: the film-base level (the unexposed film
+  between frames) is the darkest uniform level found in at least two
+  separate places, not the most frequent one (uniform image areas such as
+  skies or walls could win); rows only count as a gap within 0.03 of that
+  level; and the strip's typical frame width ignores frames that came out
+  almost without width. If no frame is found in a negative scan (or
   the option is off), the fixed positions of the V600 film holder are used,
   with a 4 % safety crop.
 - Negative-to-positive inversion (by the driver when possible).
-- **Remove dust** (optional): removes dust specks from each frame before the
-  levels. It is the same heuristic as `film-frames.py --dust`: the V600 has
-  no infrared channel (Digital ICE), so it only retouches small specks
-  brighter (negatives) / darker (slides) than anything the film can produce,
-  filling them from their surroundings. Real detail is left alone, but faint
-  dust and most scratches stay. Best results at 1600 dpi and above; slower.
+- **Remove dust** (optional, negatives only): removes dust specks from each
+  frame before the levels. It is the same heuristic as `film-frames.py
+  --dust`: the V600 has no infrared channel (Digital ICE), so it only
+  retouches small specks brighter than anything the negative can produce
+  (dust is opaque, film never is), filling them from their surroundings.
+  Leftover holder at the edges of the crop, which is brighter too, is
+  ignored, so it neither raises the threshold nor gets taken for dust. Real
+  detail is left alone, but faint dust and most scratches stay. Not offered
+  for slides: there dust is no darker than the deepest shadows, so it can't
+  be told apart from them. Best results at 1600 dpi and above; slower.
 - **Levels** (as `film-frames.py`): stretches the tones between the 0.3 % and
   99.7 % percentiles, ignoring a 3 % border:
   - **Color negative**: each channel on its own, which removes the colour
@@ -264,6 +275,20 @@ your `PATH`, for example:
 install -Dm755 visor_v600 ~/.local/bin/visor_v600
 ```
 
+### Desktop icon and menu entry
+
+```bash
+./install-desktop.sh
+```
+
+Creates the **Visor V600** launcher, with its icon (a scanner eating a
+negative strip, `icons/visor_v600.svg`), in the applications menu
+(`~/.local/share/applications/visor_v600.desktop`) and on the desktop
+(the folder given by `xdg-user-dir DESKTOP`). It points to this project
+folder, so run it again if the folder is moved. The application also uses
+`icons/visor_v600.png` as its window icon, so keep the `icons` folder next
+to the executable.
+
 ## Quick start
 
 Negative strips:
@@ -299,4 +324,6 @@ and press **SAVE ALL (Auto)** or **SAVE ALL TO...**.
 | `remote_control.cpp/.h` | Local Unix socket server for remote control (JSON, one request per line). |
 | `remote_commands.cpp` | Remote control commands, acting on the window like the user would. |
 | `mcp/visor_mcp.py` | MCP server (stdio) for Claude, forwarding to the remote control socket. |
+| `icons/visor_v600.svg`, `.png` | Application icon (the PNG is rendered from the SVG). |
+| `install-desktop.sh` | Creates the menu entry and desktop icon. |
 | `Makefile` | Build using `pkg-config` (Qt Widgets/Concurrent/Network, OpenCV), Qt `moc` and linking against `libsane`. |

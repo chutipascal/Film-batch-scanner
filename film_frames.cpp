@@ -122,6 +122,35 @@ std::vector<DetectedFrame> detectFrames(const cv::Mat &img, double dpi,
     bool hasBase = false;
     double base = 0;
     if (holderWhite) {
+      // La película sin exponer es lo más oscuro de un negativo invertido y
+      // aparece entre cada par de fotogramas: tomar el nivel uniforme más
+      // oscuro que se repite en al menos dos tramos (de >= 0,5 mm) distintos.
+      // Así no deciden las zonas uniformes de la imagen (cielos, paredes),
+      // que son más claras aunque ocupen más filas, ni una franja negra
+      // suelta del portanegativos. (Diferencia con film-frames.py.)
+      std::vector<bool> baseRow(H);
+      for (int y = 0; y < H; ++y)
+        baseRow[y] = flat[y] && !holdRows[y];
+      std::vector<double> levels;
+      for (auto &r : runs(baseRow, std::max(1, (int)(0.5 * mm)))) {
+        std::vector<double> m(mean.begin() + r.first, mean.begin() + r.second);
+        levels.push_back(median(m));
+      }
+      std::sort(levels.begin(), levels.end());
+      for (size_t i = 0; i < levels.size() && !hasBase; ++i) {
+        std::vector<double> close;
+        for (double l : levels)
+          if (std::fabs(l - levels[i]) <= 0.02)
+            close.push_back(l);
+        if (close.size() >= 2) {
+          base = median(close);
+          hasBase = true;
+        }
+      }
+    }
+    // Si no se ha encontrado: el nivel más frecuente entre las filas
+    // uniformes (el método original)
+    if (holderWhite && !hasBase) {
       std::vector<int> hist(100, 0);
       int count = 0;
       for (int y = 0; y < H; ++y)
@@ -142,7 +171,10 @@ std::vector<DetectedFrame> detectFrames(const cv::Mat &img, double dpi,
     for (int y = 0; y < H; ++y) {
       bool g = holdRows[y];
       if (hasBase)
-        g = g || (flat[y] && std::fabs(mean[y] - base) < 0.04);
+        // 0,03: las separaciones reales están a < 0,01 de la base; con 0,04
+        // las zonas uniformes de imagen de un escaneo de poco contraste
+        // pasaban por separación y partían el fotograma
+        g = g || (flat[y] && std::fabs(mean[y] - base) < 0.03);
       gapF[y] = g ? 1.0 : 0.0;
     }
     std::vector<double> gapS = smooth(gapF, 0.3 * mm);
@@ -228,7 +260,15 @@ std::vector<DetectedFrame> detectFrames(const cv::Mat &img, double dpi,
       std::vector<double> widths;
       for (auto &f : sf)
         widths.push_back(f.x1 - f.x0);
-      double wmed = median(widths);
+      // Ancho típico sin contar los fotogramas que se han quedado casi sin
+      // ancho (si no, unos pocos ceros hunden la mediana y un fotograma
+      // demasiado estrecho deja de parecerlo)
+      double wmax = *std::max_element(widths.begin(), widths.end());
+      std::vector<double> wideEnough;
+      for (double w : widths)
+        if (w >= 0.5 * wmax)
+          wideEnough.push_back(w);
+      double wmed = median(wideEnough);
       std::vector<double> gx0v, gx1v;
       for (auto &f : sf)
         if (f.x1 - f.x0 >= 0.8 * wmed) {
