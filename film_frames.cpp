@@ -150,6 +150,8 @@ std::vector<DetectedFrame> detectFrames(const cv::Mat &img, double dpi,
     for (int y = 0; y < H; ++y)
       notGap[y] = !(gapS[y] > 0.5);
     auto rows = runs(notGap, (int)(minFrameMm * mm));
+    // Fotogramas cuyo tamaño se ha supuesto (recuperados o ensanchados)
+    std::vector<bool> guessed(rows.size(), false);
 
     // Los fotogramas muy oscuros parecen base y se pierden. Conocidos el
     // largo y la separación de esta tira, buscar uno más antes del primero
@@ -177,21 +179,24 @@ std::vector<DetectedFrame> detectFrames(const cv::Mat &img, double dpi,
                       rows.back().second + fgap + flen)) {
         int y0 = rows.back().second + fgap;
         rows.push_back({y0, y0 + flen});
+        guessed.push_back(true);
       }
       while (hasFrame(rows.front().first - fgap - flen,
                       rows.front().first - fgap)) {
         int y1 = rows.front().first - fgap;
         rows.insert(rows.begin(), {y1 - flen, y1});
+        guessed.insert(guessed.begin(), true);
       }
     }
 
     // Recortar las columnas que casi no son imagen (borde, marco)
     struct F {
       int y0, y1, x0, x1;
+      bool guessed;
     };
     std::vector<F> sf;
-    for (auto &r : rows) {
-      int y0 = r.first, y1 = r.second;
+    for (size_t ri = 0; ri < rows.size(); ++ri) {
+      int y0 = rows[ri].first, y1 = rows[ri].second;
       std::vector<double> nonimg(cw, 0.0);
       for (int y = y0; y < y1; ++y) {
         const float *l = L.ptr<float>(y);
@@ -214,7 +219,7 @@ std::vector<DetectedFrame> detectFrames(const cv::Mat &img, double dpi,
           cx0 = c.first;
           cx1 = c.second;
         }
-      sf.push_back({y0, y1, x0 + cx0, x0 + cx1});
+      sf.push_back({y0, y1, x0 + cx0, x0 + cx1, guessed[ri]});
     }
 
     // Los fotogramas oscuros también se recortan de más a los lados: usar
@@ -235,7 +240,35 @@ std::vector<DetectedFrame> detectFrames(const cv::Mat &img, double dpi,
         if (f.x1 - f.x0 < 0.8 * wmed) {
           f.x0 = gx0;
           f.x1 = gx1;
+          f.guessed = true;
         }
+    }
+
+    // Los fotogramas de tamaño supuesto pueden salirse de la película (p. ej.
+    // el último de la tira, si la película acaba antes): quitar las filas y
+    // columnas del borde que son casi todo portanegativos, como mucho un 15%
+    // por lado para no comerse una zona clara de la imagen (un cielo).
+    // (Diferencia con film-frames.py.)
+    auto rowHolder = [&](int y, int a, int b) {
+      return (double)cv::countNonZero(holder.row(y).colRange(a, b)) / (b - a);
+    };
+    auto colHolder = [&](int x, int a, int b) {
+      return (double)cv::countNonZero(holder.col(x).rowRange(a, b)) / (b - a);
+    };
+    for (auto &f : sf) {
+      if (!f.guessed || f.x1 <= f.x0 || f.y1 <= f.y0)
+        continue;
+      f.y0 = std::max(0, f.y0);
+      f.y1 = std::min(H, f.y1);
+      int maxY = (int)(0.15 * (f.y1 - f.y0)), maxX = (int)(0.15 * (f.x1 - f.x0));
+      for (int n = 0; n < maxY && rowHolder(f.y1 - 1, f.x0, f.x1) > 0.5; ++n)
+        --f.y1;
+      for (int n = 0; n < maxY && rowHolder(f.y0, f.x0, f.x1) > 0.5; ++n)
+        ++f.y0;
+      for (int n = 0; n < maxX && colHolder(f.x1 - 1, f.y0, f.y1) > 0.5; ++n)
+        --f.x1;
+      for (int n = 0; n < maxX && colHolder(f.x0, f.y0, f.y1) > 0.5; ++n)
+        ++f.x0;
     }
 
     // A coordenadas de la imagen original

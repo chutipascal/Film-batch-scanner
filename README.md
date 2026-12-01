@@ -81,7 +81,10 @@ becomes available again.
 - **Frame detection** (**Auto-detect frames**, on by default): finds each
   strip/slide column and each frame in the scan and crops it to the picture,
   trimming the holder, the gaps between frames, the film rebate and slide
-  mounts. Very dark frames are recovered from the spacing of the others. It
+  mounts. Very dark frames are recovered from the spacing of the others;
+  since their size is guessed, any rows or columns at their edges that are
+  holder (e.g. past the end of the film) are trimmed off, up to 15 % per
+  side. It
   is a port of `detect()` from `scripts/film-frames.py` in `sane-epv600`,
   run on a 400 dpi copy of the scan so it stays fast at any resolution. For
   slides the film-base search is skipped, so a uniform sky is not mistaken
